@@ -1,13 +1,13 @@
 ---
 
-description: Bring up the local eval stack — Laminar via Docker Compose, and a new Liferay and PostgreSQL built by the workspace's own Docker bootstrap scripts with the eval's configuration and client extensions baked into the image — through the harness in `lmnr/env`, then run the eval. Use when the user asks to run an eval, run the Laminar/lmnr evals, or start the eval environment from scratch.
+description: Bring up the local eval stack — Laminar via Docker Compose, and a new Liferay and PostgreSQL built by the workspace's own Docker bootstrap scripts with the eval's configuration and client extensions baked into the image — through the harness tasks in `lmnr.gradle`, then run the eval. Use when the user asks to run an eval, run the Laminar/lmnr evals, or start the eval environment from scratch.
 name: run-laminar-eval
 
 ---
 
 # Run Laminar Eval
 
-Every eval is a folder under `lmnr/evals/<eval>` with its `<eval>.eval.ts`. The harness in `lmnr/env` builds the environment that eval needs: Laminar, then a new Liferay and PostgreSQL in Docker, built by the workspace's own `scripts/bootstrap/build.sh` and `start.sh` with the eval's portal properties, OSGi configs, and client extensions baked into the image. Then the eval runs from the workspace root. The Liferay environment is thrown away after each run.
+Every eval is a folder under `lmnr/evals/<eval>` with its `<eval>.eval.ts`. The harness in `lmnr.gradle` at the workspace root builds the environment that eval needs: Laminar, then a new Liferay and PostgreSQL in Docker, from an image the workspace's own `buildDockerImage` builds with the eval's client extensions baked in, and with its portal properties and OSGi configs set as environment variables. Then the eval runs from the workspace root. The Liferay environment is thrown away after each run.
 
 ## When to Invoke
 
@@ -16,7 +16,7 @@ Every eval is a folder under `lmnr/evals/<eval>` with its `<eval>.eval.ts`. The 
 
 ## Prerequisites
 
-`docker`, `blade`, `node`, `yarn`, `curl`, and `jq` on the path, and bash 4.4 or newer (the workspace's `scripts` need it).
+`docker`, `node`, `yarn`, and `curl` on the path, and bash 4.4 or newer (the workspace's `scripts` need it).
 
 | Variable | Needed for | Where it comes from |
 | --- | --- | --- |
@@ -47,31 +47,30 @@ Skip only when `lmnr/evals/node_modules` is already present and current.
 From the workspace root:
 
 ```bash
-lmnr/env/set_up.sh <eval>
+./gradlew --init-script lmnr.gradle setUpEval -Plmnr.eval=<eval>
 ```
 
-`<eval>` is the folder name under `lmnr/evals`, for example `create-site`. The script exits nonzero on the first failure or timeout, naming the step that failed. It takes about three minutes.
+`<eval>` is the folder name under `lmnr/evals`, for example `create-site`. The build fails on the first failure or timeout, naming the task that failed. It takes about three minutes once Laminar is up.
 
-`set_up.sh` removes the workspace's `liferay` and `database` containers and their volumes (`docker compose down --volumes`), so any running Liferay from this workspace and its data are gone. Under the workspace's restart policy this counts as a restart: say so before running it. If port 8080 is held by something else, ask first.
+`lmnr.gradle` is an init script, so it runs only when passed with `--init-script`, and `settings.gradle` does not know about it. In `beforeSettings` it sets `liferay.workspace.client-extension.dir` to `lmnr/client-extensions` and `liferay.workspace.configs.dir` to the empty `build/lmnr/configs`, before the workspace plugin reads them, so in that build only the harness's client extensions are projects and the workspace's own `configs/local` never reaches the image.
 
-| Step | What happens |
+`setUpEval` removes the workspace's `liferay` and `database` containers and their volumes (`docker compose down --volumes`), so any running Liferay from this workspace and its data are gone. Under the workspace's restart policy this counts as a restart: say so before running it. If port 8080 is held by something else, ask first.
+
+| Task, in order | What happens |
 | --- | --- |
-| Leftovers | When the last run was never torn down, deletes what it generated first (see Tear Down) |
-| Start Laminar | Skipped when the sign in endpoint already answers. Otherwise `docker compose up --detach` in `lmnr/compose`, then a wait of up to 15 minutes (a new Postgres volume runs migrations first) |
-| Eval hook | When `lmnr/evals/<eval>/env/set_up.sh` exists, it runs **instead of** every step below |
-| Remove the old stack | `docker compose down --volumes` for the workspace's `liferay` and `database` |
-| Configuration | Every `env` level (see Configuration) is merged into `configs/local` of a temporary folder outside the workspace, then printed |
-| Build the image | `scripts/bootstrap/build.sh` with the temporary folder as `liferay.workspace.configs.dir` and `lmnr/client-extensions` as `liferay.workspace.client-extension.dir`, plus `--init-script lmnr/env/exclude-client-extensions.gradle -Pclient.extensions.include=<the eval's list>` |
-| Start | `scripts/bootstrap/start.sh` with an empty folder as `liferay.workspace.client-extension.dir`, so its `post-start.sh` deploys nothing |
-| Client extensions | For each CET in the lists: a wait for every object definition it ships to be published and every site it creates to exist. They deploy from the image when the container starts |
+| `startLaminar` | Skipped when the sign in endpoint already answers. Otherwise `docker compose up --detach app-server frontend`, then a wait of up to 15 minutes (a new Postgres volume runs migrations first) |
+| `stopLiferay` | `docker compose down --volumes database liferay` |
+| `listEvalGeneratedPaths`, `deleteEvalGeneratedPaths` | When the last run was never torn down, lists what it generated against its baseline into `build/lmnr/generated-paths.list` and deletes those paths (see Tear Down). Without a baseline the list is empty, so nothing is deleted |
+| `extractDockerFiles` | `scripts/bootstrap/extract_hotfix.sh` and `extract_license.sh`, as `build.sh` runs them |
+| `buildDockerImage` | Builds the image. `lmnr.gradle` passes the eval's `env/client-extensions.list` as `client.extensions.include`, so the workspace's `client-extensions.gradle` excludes `buildDockerImage`, `deploy`, and `dockerDeploy` for every other client extension, and only the listed ones are staged into `build/docker/client-extensions` |
+| `tagLiferayImage` | Tags `<workspace>-liferay:<product>` as `liferay:local` |
+| `startLiferay` | `docker compose up --detach database liferay`, then a wait for `/c/portal/status`. Laminar is left alone, and no client extension is deployed after start: they are in the image |
+| `waitForClientExtensions` | For each listed client extension: a wait for every object definition it ships to be published and every site it creates to exist |
+| `recordEvalBaseline` | Writes every path `listGeneratedPaths` finds to `lmnr/baseline-paths.list` |
 
-The temporary folder is deleted when `set_up.sh` exits. The script ends by recording the untracked paths under `client-extensions` (and `bundles`, if present) in `lmnr/generated-paths.list`, gitignored, then printing the command that runs the eval.
+`setUpEval` then prints the command that runs the eval. `lmnr/baseline-paths.list` is gitignored.
 
-#### How Only the Listed Client Extensions Get Into the Image
-
-`build.sh` forwards its arguments to `gradlew buildDockerImage`, and `lmnr/env/exclude-client-extensions.gradle` excludes `dockerDeploy` and `buildDockerImage` for every project directly inside a `client-extensions` folder whose name is not in `client.extensions.include`. With `client-extension.dir` set to `lmnr/client-extensions` (a relative path: an absolute one registers nothing), only the harness's dependency CETs are projects, and only the listed ones are built and staged into `build/docker/client-extensions`, which the image copies into `/opt/liferay/osgi/client-extensions`.
-
-The image's configuration comes only from the temporary `configs/local`, because `docker-compose.yaml` sets `LIFERAY_WORKSPACE_ENVIRONMENT: local`. The workspace's own `configs/local/portal-ext.properties` never reaches it.
+Every Compose call goes through `docker_compose` in `scripts/_common.sh` with `LIFERAY_COMPOSE_OVERRIDES=lmnr`, plus the eval's `env/docker-compose.yaml` when it exists.
 
 ### Run the Eval
 
@@ -97,27 +96,36 @@ Leave Laminar running between runs.
 
 | Command | Effect |
 | --- | --- |
-| `lmnr/env/tear_down.sh [<eval>]` | The eval's `env/tear_down.sh` if it has one, otherwise `docker compose down --volumes` for `liferay` and `database`. Then deletes what the run generated |
-| `lmnr/env/tear_down.sh [<eval>] --laminar` | Also `docker compose down` in `lmnr/compose`. Never removes Laminar's volumes |
+| `./gradlew --init-script lmnr.gradle tearDownEval -Plmnr.eval=<eval>` | `docker compose down --volumes database liferay`, then deletes what the run generated |
+| `./gradlew --init-script lmnr.gradle tearDownEval stopLaminar -Plmnr.eval=<eval>` | Also `docker compose down` for the Laminar services. Never removes Laminar's volumes |
 
-What the run generated: every untracked path under `client-extensions` that was not in `lmnr/generated-paths.list` when `set_up.sh` finished (the client extensions the agent wrote), `bundles` when it was not there (container deploys leave an empty `bundles/osgi/client-extensions`), and `build/docker` (the image's staging, with the trial license). Changes to tracked files and anything outside `client-extensions` stay; check `git status`. Read what the agent built before tearing down.
+What the run generated: every path `listGeneratedPaths` finds that is not in `lmnr/baseline-paths.list`, written to `build/lmnr/generated-paths.list` and then deleted, plus `build/docker` (the image's staging, with the trial license). By default that covers new untracked paths under `client-extensions` (the client extensions the agent wrote) and `bundles` when it was not there (container deploys leave an empty `bundles/osgi/client-extensions`). Changes to tracked files and anything outside those folders stay; check `git status`. Read what the agent built before tearing down.
 
-To stop the stack without losing it, for example to resume later, use `docker compose stop` in the workspace root and in `lmnr/compose`, then `docker compose start`. Never `docker compose down` without meaning to: the `database` service keeps PostgreSQL in an anonymous volume, which `down` does not reattach.
+#### Generated Paths
+
+| Task | Effect |
+| --- | --- |
+| `listGeneratedPaths` | Lists the untracked paths in each folder of `-Plmnr.generated.paths.dirs` (default `bundles,client-extensions`, from the workspace root). A folder with no tracked file, like `bundles`, is listed as itself. `-Plmnr.generated.paths.baseline=<file>` leaves out the paths in that file. Prints the list, or writes it to `-Plmnr.generated.paths.output=<file>` |
+| `deleteGeneratedPaths` | Deletes every path listed in `-Plmnr.generated.paths.file=<file>` |
+
+Both need `--init-script lmnr.gradle -Plmnr.eval=<eval>`, and file paths are from the workspace root. To delete only what something added, list a baseline first, then list against it into a file, read the file, and pass it to `deleteGeneratedPaths`. A list made without a baseline includes untracked files that were there before.
+
+To stop the stack without losing it, for example to resume later, use `docker compose --file docker-compose.yaml --file docker-compose-lmnr.yaml stop` in the workspace root, then `docker compose --file docker-compose.yaml --file docker-compose-lmnr.yaml start`. Never `docker compose down` without meaning to: the `database` service keeps PostgreSQL in an anonymous volume, which `down` does not reattach.
 
 ## Configuration
 
-Configuration lives at two levels, applied in this order: global `lmnr/env`, then the eval's own `lmnr/evals/<eval>/env`. The agent is denied `lmnr/**`, so it cannot see any of it.
+Portal properties and OSGi configs are environment variables on the `liferay` service, at two levels: global in `docker-compose-lmnr.yaml`, then the eval's own `lmnr/evals/<eval>/env/docker-compose.yaml` when it exists. The harness sets `LIFERAY_COMPOSE_OVERRIDES=lmnr,lmnr/evals/<eval>/env/docker-compose.yaml`, and `docker_compose` in `scripts/_common.sh` passes each entry as a `--file`: an entry with a `/` is a path from the workspace root, any other is `docker-compose-<name>.yaml`. Compose merges the files in order, so the eval's file holds only what it changes. The agent is denied `lmnr/**`, so it cannot see any of it.
+
+A property is `LIFERAY_` plus its key encoded: `.` is `_PERIOD_`, `-` is `_MINUS_`, `_` is `_UNDERLINE_`, an uppercase letter is `_UPPERCASE<letter>_`, a digit is `_NUMBER<digit>_`, and lowercase letters are uppercased. An OSGi config is the property `configuration.override.<pid>_<key>`, with the value typed as in a `.config` file (`B"true"`, `I"3310"`). Copy each name from the `Env:` line above the key in `portal.properties` or `portal-osgi-configuration.properties` rather than encoding it by hand.
+
+| In the eval's `docker-compose.yaml` | Effect |
+| --- | --- |
+| `LIFERAY_<KEY>: <value>` under `services.liferay.environment` | Adds the property, or replaces the global value |
+| `LIFERAY_<KEY>:` with no value | Removes the global property: Compose leaves a key with no value out of the container unless the shell that runs it sets that variable. `!reset null` does not work here: Compose v5.1.4 ignores it on a key once two earlier files both set `environment` |
 
 | File, in an `env` folder | Effect |
 | --- | --- |
-| `portal-ext.properties` | Merged into the image's `portal-ext.properties`. A key set again at a later level replaces the earlier value |
-| `delete-properties.list` | One key per line. Removed after this level's merge, so a later level can set it again. A key that is not there stops the setup |
-| `osgi/configs/*.config` | Copied into the image's `osgi/configs` |
-| `delete-osgi-configs.list` | One `.config` file name per line. Removed after this level's copy. A file that is not there stops the setup |
-| `client-extensions.list` | One `lmnr/client-extensions` folder name per line, built into the image |
-| `set_up.sh`, `tear_down.sh` | Eval level only. Replace the default sequence; source `lmnr/env/_common.sh` and call its functions (`default_set_up`, `delete_osgi_config`, `delete_property`, …) |
-
-In every `.list` file, blank lines and lines starting with `#` are skipped.
+| `client-extensions.list` | One `lmnr/client-extensions` folder name per line, built into the image. Blank lines and lines starting with `#` are skipped |
 
 The global level sets what every eval needs:
 
@@ -130,11 +138,11 @@ The global level sets what every eval needs:
 | `feature.flag.LPD-39244` | The fragment API that `build-site` and `scaffold-fragment` drive |
 | `feature.flag.LPD-63311` and `MCPServerConfiguration` `enabled=B"true"` | The MCP server at `/o/mcp` the agent connects to. On 2026.Q3 the flag alone leaves it at `404` |
 
-To give an eval its own settings, create `lmnr/evals/<eval>/env` with the files above. A global property or OSGi config that must be absent for one eval goes in its `delete-properties.list` or `delete-osgi-configs.list`. For an eval where the agent has to set up MCP itself, list `feature.flag.LPD-63311` and `com.liferay.mcp.server.rest.internal.configuration.MCPServerConfiguration.config`.
+For an eval where the agent has to set up MCP itself, list the `LPD-63311` flag and the `MCPServerConfiguration` `enabled` variable with no value in its `docker-compose.yaml`.
 
 ## Laminar
 
-Laminar is self hosted from `lmnr/compose/docker-compose.yml`. Its one shot `init` service generates the secrets into the `init-secrets` volume on first start; there is no `.env` to create. Every host port starts with `9`, so nothing collides with Liferay (8080, 8000, 11311) or its `database` (5432).
+Laminar is self hosted from `docker-compose-lmnr.yaml`, an override of the workspace's `docker-compose.yaml`: the harness sets `LIFERAY_COMPOSE_OVERRIDES=lmnr`, so Laminar, `liferay`, and `database` are one Compose project, `liferay-stack`. The ClickHouse configs and the Quickwit build stay in `lmnr/compose`. Laminar's one shot `init` service generates the secrets into the `init-secrets` volume on first start; there is no `.env` to create. Every host port starts with `9`, so nothing collides with Liferay (8080, 8000, 11311) or its `database` (5432).
 
 | Service | Host port |
 | --- | --- |
@@ -162,9 +170,9 @@ The harness treats Laminar as ready when the sign in call that `lmnr/evals/lib/b
 | The `Check results at` link does not open | The link uses `frontendPort` from the same `config`, which must match the dashboard's host port (9667). The SDK default is 5667 |
 | The agent fails to authenticate with Anthropic | `CLAUDE_CODE_OAUTH_TOKEN` is not set, or `.env` is not at the workspace root |
 | `No skills found in .claude/skills` | The eval ran from the wrong working directory. Run it from the workspace root |
-| `Unable to find … in …/portal-ext.properties` or `Unable to find …/osgi/configs/…` | A `delete-properties.list` or `delete-osgi-configs.list` names a key or file that no earlier level set. Check the spelling |
-| `403` on `/o/*` from the evaluators | The BasicAuth verifier is missing from the merged properties. Check that no `delete-properties.list` removes it |
-| `404` on `/o/mcp` | An eval level `delete-properties.list`, `delete-osgi-configs.list` or `portal-ext.properties` turned off `LPD-63311` or removed the MCP config. Expected for an eval where the agent sets up MCP |
+| `No compose override file found at …` | `LIFERAY_COMPOSE_OVERRIDES` names a path that does not exist. Check the eval's `env/docker-compose.yaml` |
+| `403` on `/o/*` from the evaluators | The BasicAuth verifier is missing. Check that the eval's `docker-compose.yaml` does not remove it |
+| `404` on `/o/mcp` | The eval's `docker-compose.yaml` turned off `LPD-63311` or removed the MCP config. Expected for an eval where the agent sets up MCP |
 | No LLM token or cost data on the spans | The agent SDK runs `claude` as a separate process. `lmnr/evals/lib/agent-task.ts` wraps `query` with `Laminar.wrapClaudeAgentQuery` for this |
 
 ## Related Skills
