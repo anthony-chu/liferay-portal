@@ -117,41 +117,54 @@ class ListGeneratedPathsTask extends DefaultTask {
 
 }
 
-String evalName = gradle.startParameter.projectProperties["lmnr.eval"]
-
-if (!evalName) {
-	throw new GradleException("Pass the eval name, for example: \"-Plmnr.eval=create-site\"")
-}
-
 File rootDir = buildscript.sourceFile.parentFile
 
-File evalDir = new File(rootDir, "lmnr/evals/${evalName}")
+File evalFile = null
+String evalName = gradle.startParameter.projectProperties["lmnr.eval"]
+String laminarComposeOverrides = "lmnr"
 
-File[] evalDirFiles = evalDir.listFiles() ?: []
+List<String> clientExtensionNames = []
+String evalComposeOverrides = laminarComposeOverrides
 
-if (!evalDirFiles.any {it.name.endsWith(".eval.ts")}) {
-	throw new GradleException("Unable to find an eval in ${evalDir}")
+if (evalName) {
+	File evalDir = new File(rootDir, "lmnr/evals/${evalName}")
+
+	evalFile = new File(evalDir, "${evalName}.eval.ts")
+
+	if (!evalFile.exists()) {
+		throw new GradleException("Unable to find ${evalFile}")
+	}
+
+	File clientExtensionsListFile = new File(evalDir, "env/client-extensions.list")
+
+	if (clientExtensionsListFile.exists()) {
+		List<String> lines = clientExtensionsListFile.readLines()
+
+		List<String> trimmedLines = lines.collect {
+			it.trim()
+		}
+
+		clientExtensionNames = trimmedLines.findAll {
+			!it.isEmpty() && !it.startsWith("#")
+		}
+	}
+
+	File evalComposeFile = new File(evalDir, "env/docker-compose.yaml")
+
+	if (evalComposeFile.exists()) {
+		Path rootPath = rootDir.toPath()
+
+		Path evalComposePath = rootPath.relativize(evalComposeFile.toPath())
+
+		evalComposeOverrides = "${evalComposeOverrides},${evalComposePath}"
+	}
 }
 
 File configsDir = new File(rootDir, "build/lmnr/configs")
 
-new File(configsDir, "local").mkdirs()
+File localConfigsDir = new File(configsDir, "local")
 
-File clientExtensionsListFile = new File(evalDir, "env/client-extensions.list")
-
-List<String> clientExtensionNames = []
-
-if (clientExtensionsListFile.exists()) {
-	List<String> lines = clientExtensionsListFile.readLines()
-
-	List<String> trimmedLines = lines.collect {
-		it.trim()
-	}
-
-	clientExtensionNames = trimmedLines.findAll {
-		!it.isEmpty() && !it.startsWith("#")
-	}
-}
+localConfigsDir.mkdirs()
 
 beforeSettings {
 	Settings settings ->
@@ -161,16 +174,22 @@ beforeSettings {
 	settings.ext["liferay.workspace.configs.dir"] = configsDir.absolutePath
 }
 
-String composeOverrides = "lmnr"
+gradle.taskGraph.whenReady {
+	TaskExecutionGraph taskExecutionGraph ->
 
-File evalComposeFile = new File(evalDir, "env/docker-compose.yaml")
+	if (evalName) {
+		return
+	}
 
-if (evalComposeFile.exists()) {
-	Path rootPath = rootDir.toPath()
+	List<Task> allTasks = taskExecutionGraph.allTasks
 
-	Path evalComposePath = rootPath.relativize(evalComposeFile.toPath())
+	List<Task> evalTasks = allTasks.findAll {
+		["buildDockerImage", "runEval", "setUpEval", "startLiferay"].contains(it.name)
+	}
 
-	composeOverrides = "${composeOverrides},${evalComposePath}"
+	if (!evalTasks.isEmpty()) {
+		throw new GradleException("Pass the eval name, for example: \"-Plmnr.eval=create-site\"")
+	}
 }
 
 File baselinePathsFile = new File(rootDir, "lmnr/baseline-paths.list")
@@ -273,7 +292,7 @@ Closure waitFor = {
 }
 
 Closure runDockerCompose = {
-	Project project, List<String> arguments ->
+	List<String> arguments, String composeOverrides, Project project ->
 
 	project.exec {
 		commandLine(["bash", "-c", "source scripts/_common.sh && docker_compose \"\${@}\"", "bash"] + arguments)
@@ -323,6 +342,42 @@ Closure<List<String>> getSiteExternalReferenceCodes = {
 	}
 }
 
+Closure<TaskProvider<Task>> registerCleanupEvalTasks = {
+	String deleteGeneratedPathsTaskName, String listGeneratedPathsTaskName, Project project, String stopLiferayTaskName, String taskName ->
+
+	TaskProvider<Task> stopLiferayTaskProvider = project.tasks.register(stopLiferayTaskName) {
+		doLast {
+			runDockerCompose(["down", "--volumes", "database", "liferay"], evalComposeOverrides, project)
+		}
+
+		group = "lmnr"
+	}
+
+	TaskProvider<ListGeneratedPathsTask> listGeneratedPathsTaskProvider = project.tasks.register(listGeneratedPathsTaskName, ListGeneratedPathsTask) {
+		baselineFile = baselinePathsFile
+		dirNames = generatedPathsDirNames
+		group = "lmnr"
+		mustRunAfter stopLiferayTaskProvider
+		outputFile = generatedPathsFile
+	}
+
+	TaskProvider<DeleteGeneratedPathsTask> deleteGeneratedPathsTaskProvider = project.tasks.register(deleteGeneratedPathsTaskName, DeleteGeneratedPathsTask) {
+		dependsOn listGeneratedPathsTaskProvider
+
+		doLast {
+			project.delete(new File(rootDir, "build/docker"), baselinePathsFile, generatedPathsFile)
+		}
+
+		group = "lmnr"
+		pathsFile = generatedPathsFile
+	}
+
+	return project.tasks.register(taskName) {
+		dependsOn deleteGeneratedPathsTaskProvider, stopLiferayTaskProvider
+		group = "lmnr"
+	}
+}
+
 gradle.rootProject {
 	Project project ->
 
@@ -359,24 +414,6 @@ gradle.rootProject {
 		}
 	}
 
-	TaskProvider<ListGeneratedPathsTask> listEvalGeneratedPathsTaskProvider = project.tasks.register("listEvalGeneratedPaths", ListGeneratedPathsTask) {
-		baselineFile = baselinePathsFile
-		dirNames = generatedPathsDirNames
-		group = "lmnr"
-		outputFile = generatedPathsFile
-	}
-
-	TaskProvider<DeleteGeneratedPathsTask> deleteEvalGeneratedPathsTaskProvider = project.tasks.register("deleteEvalGeneratedPaths", DeleteGeneratedPathsTask) {
-		dependsOn listEvalGeneratedPathsTaskProvider
-
-		doLast {
-			project.delete(new File(rootDir, "build/docker"), baselinePathsFile, generatedPathsFile)
-		}
-
-		group = "lmnr"
-		pathsFile = generatedPathsFile
-	}
-
 	TaskProvider<Task> startLaminarTaskProvider = project.tasks.register("startLaminar") {
 		doLast {
 			if (isLaminarReady()) {
@@ -385,7 +422,7 @@ gradle.rootProject {
 				return
 			}
 
-			runDockerCompose(project, ["up", "--detach", "app-server", "frontend"])
+			runDockerCompose(["up", "--detach", "app-server", "frontend"], laminarComposeOverrides, project)
 
 			waitFor(isLaminarReady, "Laminar is ready at ${laminarURL}", 900)
 		}
@@ -399,7 +436,7 @@ gradle.rootProject {
 
 			project.exec {
 				commandLine "bash", "-c", "source scripts/_common.sh && docker_compose config --services"
-				environment "LIFERAY_COMPOSE_OVERRIDES", composeOverrides
+				environment "LIFERAY_COMPOSE_OVERRIDES", laminarComposeOverrides
 				standardOutput = byteArrayOutputStream
 				workingDir rootDir
 			}
@@ -412,19 +449,24 @@ gradle.rootProject {
 				!["database", "liferay"].contains(it)
 			}
 
-			runDockerCompose(project, ["down"] + laminarServiceNames.sort())
+			runDockerCompose(["down"] + laminarServiceNames.sort(), laminarComposeOverrides, project)
 		}
 
 		group = "lmnr"
 	}
 
-	TaskProvider<Task> stopLiferayTaskProvider = project.tasks.register("stopLiferay") {
+	TaskProvider<Task> checkLaminarTaskProvider = project.tasks.register("checkLaminar") {
 		doLast {
-			runDockerCompose(project, ["down", "--volumes", "database", "liferay"])
+			if (!isLaminarReady()) {
+				throw new GradleException("Unable to reach Laminar at ${laminarURL}. Start it with the \"startLaminar\" task.")
+			}
 		}
 
 		group = "lmnr"
+		mustRunAfter startLaminarTaskProvider
 	}
+
+	TaskProvider<Task> resetEvalTaskProvider = registerCleanupEvalTasks("deletePreviousEvalGeneratedPaths", "listPreviousEvalGeneratedPaths", project, "resetLiferay", "resetEval")
 
 	TaskProvider<Task> extractDockerFilesTaskProvider = project.tasks.register("extractDockerFiles") {
 		doLast {
@@ -438,7 +480,7 @@ gradle.rootProject {
 		}
 
 		group = "lmnr"
-		mustRunAfter deleteEvalGeneratedPathsTaskProvider, stopLiferayTaskProvider
+		mustRunAfter resetEvalTaskProvider
 	}
 
 	TaskProvider<Task> tagLiferayImageTaskProvider = project.tasks.register("tagLiferayImage") {
@@ -459,7 +501,7 @@ gradle.rootProject {
 
 	TaskProvider<Task> startLiferayTaskProvider = project.tasks.register("startLiferay") {
 		doLast {
-			runDockerCompose(project, ["up", "--detach", "database", "liferay"])
+			runDockerCompose(["up", "--detach", "database", "liferay"], evalComposeOverrides, project)
 
 			waitFor(
 				{
@@ -469,7 +511,7 @@ gradle.rootProject {
 		}
 
 		group = "lmnr"
-		mustRunAfter startLaminarTaskProvider, stopLiferayTaskProvider, tagLiferayImageTaskProvider
+		mustRunAfter resetEvalTaskProvider, tagLiferayImageTaskProvider
 	}
 
 	TaskProvider<Task> waitForClientExtensionsTaskProvider = project.tasks.register("waitForClientExtensions") {
@@ -529,45 +571,57 @@ gradle.rootProject {
 	}
 
 	project.tasks.register("setUpEval") {
-		dependsOn deleteEvalGeneratedPathsTaskProvider, extractDockerFilesTaskProvider, recordEvalBaselineTaskProvider, startLaminarTaskProvider, startLiferayTaskProvider, stopLiferayTaskProvider, tagLiferayImageTaskProvider, waitForClientExtensionsTaskProvider
-
-		doLast {
-			println ""
-			println "Ready. From ${rootDir}, run:"
-			println ""
-
-			List<File> evalFiles = evalDirFiles.findAll {
-				it.name.endsWith(".eval.ts")
-			}
-
-			Path rootPath = rootDir.toPath()
-
-			evalFiles.each {
-				Path evalPath = rootPath.relativize(it.toPath())
-
-				println "    lmnr/evals/node_modules/.bin/tsx ${evalPath}"
-			}
-		}
-
+		dependsOn extractDockerFilesTaskProvider, "installEvalDependencies", recordEvalBaselineTaskProvider, resetEvalTaskProvider, startLiferayTaskProvider, tagLiferayImageTaskProvider, waitForClientExtensionsTaskProvider
 		group = "lmnr"
 	}
 
-	project.tasks.register("tearDownEval") {
-		dependsOn deleteEvalGeneratedPathsTaskProvider, stopLiferayTaskProvider
-		group = "lmnr"
+	registerCleanupEvalTasks("deleteEvalGeneratedPaths", "listEvalGeneratedPaths", project, "stopLiferay", "tearDownEval")
+
+	project.tasks.named("resetLiferay") {
+		mustRunAfter checkLaminarTaskProvider
 	}
 
-	listEvalGeneratedPathsTaskProvider.configure {
-		mustRunAfter stopLiferayTaskProvider
-	}
-
-	stopLiferayTaskProvider.configure {
-		mustRunAfter startLaminarTaskProvider
+	project.tasks.named("stopLiferay") {
+		mustRunAfter "runEval"
 	}
 }
 
 gradle.projectsEvaluated {
 	Project rootProject = gradle.rootProject
+
+	ClassLoader classLoader = rootProject.buildscript.classLoader
+
+	Class<Task> yarnInstallTaskClass = classLoader.loadClass("com.liferay.gradle.plugins.node.task.YarnInstallTask")
+
+	File evalsDir = new File(rootDir, "lmnr/evals")
+
+	rootProject.tasks.register("installEvalDependencies", yarnInstallTaskClass) {
+		frozenLockFile = true
+		group = "lmnr"
+		workingDir = evalsDir
+	}
+
+	Class<Task> executeNodeScriptTaskClass = classLoader.loadClass("com.liferay.gradle.plugins.node.task.ExecuteNodeScriptTask")
+
+	boolean keepEval = Boolean.parseBoolean(gradle.startParameter.projectProperties["lmnr.eval.keep"])
+
+	rootProject.tasks.register("runEval", executeNodeScriptTaskClass) {
+		args = [evalFile]
+		dependsOn "checkLaminar", "setUpEval"
+
+		if (keepEval) {
+			doLast {
+				println "The eval environment was kept. Remove it with the \"tearDownEval\" task."
+			}
+		}
+		else {
+			finalizedBy "tearDownEval"
+		}
+
+		group = "lmnr"
+		scriptFile = new File(evalsDir, "node_modules/tsx/dist/cli.mjs")
+		workingDir = rootDir
+	}
 
 	rootProject.tasks.named("buildDockerImage") {
 		outputs.upToDateWhen {
