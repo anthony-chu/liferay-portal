@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later OR LicenseRef-Liferay-DXP-EULA-2.0.0-2023-06
  */
 
-import {query} from '@anthropic-ai/claude-agent-sdk';
+import {type ModelUsage, query} from '@anthropic-ai/claude-agent-sdk';
 import {Laminar} from '@lmnr-ai/lmnr';
 import {readdirSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {resolve} from 'node:path';
 
-import {LIFERAY_AUTH, LIFERAY_URL} from './liferay.ts';
+import {config} from './config';
+import {LIFERAY_AUTH} from './liferay';
 
 const PROJECT_SKILLS = readdirSync('.claude/skills', {withFileTypes: true})
 	.filter((entry) => entry.isDirectory())
@@ -27,16 +28,26 @@ const REPOSITORY_DIR = resolve('../..');
 
 const wrappedQuery = Laminar.wrapClaudeAgentQuery(query);
 
-export function createAgentTask(schema: Record<string, unknown>) {
-	return async (prompt: string) => {
+export interface AgentOutput<R> {
+	costUsd: number;
+	durationMs: number;
+	failure: string | null;
+	modelUsage: Record<string, ModelUsage>;
+	numTurns: number;
+	result?: R;
+	skillsInvoked: string[];
+}
+
+export function createAgentTask<R>(schema: Record<string, unknown>) {
+	return async (prompt: string): Promise<AgentOutput<R>> => {
 		const skillsInvoked: string[] = [];
 
 		let costUsd = 0;
 		let durationMs = 0;
-		let failure;
-		let modelUsage;
+		let failure: string | undefined;
+		let modelUsage: Record<string, ModelUsage> = {};
 		let numTurns = 0;
-		let result;
+		let result: R | undefined;
 
 		try {
 			for await (const message of wrappedQuery({
@@ -60,7 +71,7 @@ export function createAgentTask(schema: Record<string, unknown>) {
 								Authorization: LIFERAY_AUTH,
 							},
 							type: 'http',
-							url: `${LIFERAY_URL}/o/mcp`,
+							url: `${config.liferay.url}/o/mcp`,
 						},
 					},
 					model: 'sonnet',
@@ -112,7 +123,7 @@ export function createAgentTask(schema: Record<string, unknown>) {
 					message.subtype === 'success' &&
 					message.structured_output
 				) {
-					result = message.structured_output;
+					result = message.structured_output as R;
 				}
 				else if (message.subtype !== 'success') {
 					failure = message.subtype;

@@ -3,18 +3,28 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later OR LicenseRef-Liferay-DXP-EULA-2.0.0-2023-06
  */
 
-const baseURL = 'http://localhost:9667';
+import {config} from './config';
 
-const signInResponse = await fetch(`${baseURL}/api/auth/sign-in/local-email`, {
-	body: JSON.stringify({email: 'test@liferay.com', name: 'Test'}),
-	headers: {'Content-Type': 'application/json'},
-	method: 'POST',
-});
+interface ApiKey {
+	id: string;
+	value: string;
+}
 
-const {token} = await signInResponse.json();
+interface Project {
+	id: string;
+}
 
-const request = async (method: string, path: string, body?) => {
-	const response = await fetch(`${baseURL}${path}`, {
+interface Workspace {
+	id: string;
+}
+
+async function request<T>(
+	token: string,
+	method: string,
+	path: string,
+	body?: object
+): Promise<T> {
+	const response = await fetch(`${config.laminar.frontendUrl}${path}`, {
 		body: body && JSON.stringify(body),
 		headers: {
 			'Authorization': `Bearer ${token}`,
@@ -29,68 +39,95 @@ const request = async (method: string, path: string, body?) => {
 
 	const text = await response.text();
 
-	return text ? JSON.parse(text) : undefined;
-};
-
-const lmnrApi = {
-	delete: (path: string, body?) => request('DELETE', path, body),
-	get: (path: string) => request('GET', path),
-	post: (path: string, body?) => request('POST', path, body),
-};
-
-const workspaces = await lmnrApi.get('/api/workspaces');
-
-let workspaceId;
-
-if (!workspaces.length) {
-	const workspace = await lmnrApi.post('/api/workspaces', {
-		name: 'Eval Workspace',
-	});
-
-	workspaceId = workspace.id;
-}
-else {
-	workspaceId = workspaces[0].id;
+	return text ? JSON.parse(text) : (undefined as T);
 }
 
-const projects = await lmnrApi.get(`/api/workspaces/${workspaceId}/projects`);
-
-let projectId;
-
-if (!projects.length) {
-	const project = await lmnrApi.post(
-		`/api/workspaces/${workspaceId}/projects`,
+async function signIn() {
+	const response = await fetch(
+		`${config.laminar.frontendUrl}/api/auth/sign-in/local-email`,
 		{
-			name: 'Eval Project',
+			body: JSON.stringify({
+				email: config.laminar.userEmail,
+				name: 'Test',
+			}),
+			headers: {'Content-Type': 'application/json'},
+			method: 'POST',
 		}
 	);
 
-	projectId = project.id;
-}
-else {
-	projectId = projects[0].id;
+	const {token} = (await response.json()) as {token: string};
+
+	return token;
 }
 
-const apiKeys = await lmnrApi.get(`/api/projects/${projectId}/api-keys`);
+async function getWorkspaceId(token: string) {
+	const workspaces = await request<Workspace[]>(
+		token,
+		'GET',
+		'/api/workspaces'
+	);
 
-for (const apiKey of apiKeys) {
-	await lmnrApi.delete(`/api/projects/${projectId}/api-keys`, {
-		id: apiKey.id,
+	if (workspaces.length) {
+		return workspaces[0].id;
+	}
+
+	const workspace = await request<Workspace>(
+		token,
+		'POST',
+		'/api/workspaces',
+		{name: 'Eval Workspace'}
+	);
+
+	return workspace.id;
+}
+
+async function getProjectId(token: string, workspaceId: string) {
+	const projectsPath = `/api/workspaces/${workspaceId}/projects`;
+
+	const projects = await request<Project[]>(token, 'GET', projectsPath);
+
+	if (projects.length) {
+		return projects[0].id;
+	}
+
+	const project = await request<Project>(token, 'POST', projectsPath, {
+		name: 'Eval Project',
 	});
+
+	return project.id;
 }
 
-const projectApiKey = await lmnrApi.post(
-	`/api/projects/${projectId}/api-keys`,
-	{
+async function replaceApiKey(token: string, projectId: string) {
+	const apiKeysPath = `/api/projects/${projectId}/api-keys`;
+
+	const apiKeys = await request<ApiKey[]>(token, 'GET', apiKeysPath);
+
+	for (const apiKey of apiKeys) {
+		await request(token, 'DELETE', apiKeysPath, {id: apiKey.id});
+	}
+
+	const apiKey = await request<ApiKey>(token, 'POST', apiKeysPath, {
 		isIngestOnly: false,
 		name: 'Eval Project - API Key',
-	}
-);
+	});
 
-export const config = {
-	baseUrl: 'http://localhost',
-	frontendPort: 9667,
-	grpcPort: 9001,
-	httpPort: 9000,
-	projectApiKey: projectApiKey.value,
-};
+	return apiKey.value;
+}
+
+export async function bootstrap() {
+	const token = await signIn();
+
+	const workspaceId = await getWorkspaceId(token);
+
+	const projectId = await getProjectId(token, workspaceId);
+
+	const {baseUrl, frontendPort, grpcPort, httpPort} = config.laminar;
+
+	return {
+		baseUrl,
+		frontendPort,
+		grpcPort,
+		httpPort,
+		projectApiKey: await replaceApiKey(token, projectId),
+	};
+}

@@ -5,21 +5,23 @@
 
 import {Datapoint, EvaluatorFunction, evaluate} from '@lmnr-ai/lmnr';
 
-import {config} from './bootstrap.ts';
+import {bootstrap} from './bootstrap';
 
-export async function runEvaluation({
+import type {AgentOutput} from './agentTask';
+
+export async function runEvaluation<R, T>({
 	data,
 	evaluators,
 	executor,
 	groupName,
 }: {
-	data: Datapoint<string, unknown>[];
-	evaluators: Record<string, EvaluatorFunction<any, unknown, string>>;
-	executor: (data: string, ...args: any[]) => unknown;
+	data: Datapoint<string, T>[];
+	evaluators: Record<string, EvaluatorFunction<AgentOutput<R>, T, string>>;
+	executor: (data: string) => Promise<AgentOutput<R>>;
 	groupName: string;
 }) {
 	const result = await evaluate({
-		config,
+		config: await bootstrap(),
 		data,
 		evaluators,
 		executor,

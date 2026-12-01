@@ -64,6 +64,7 @@ To keep the environment after the run, for example to read what the agent built,
 | `resetEval` | Clears whatever the previous run left: `resetLiferay` runs `docker compose down --volumes database liferay`, then `listPreviousEvalGeneratedPaths` and `deletePreviousEvalGeneratedPaths` list what that run generated against its baseline into `build/lmnr/generated-paths.list` and delete those paths (see Tear Down). Without a baseline the list is empty, so nothing is deleted |
 | `extractDockerFiles` | `scripts/bootstrap/extract_hotfix.sh` and `extract_license.sh`, as `build.sh` runs them |
 | `installEvalDependencies` | `yarn install` in `lmnr/evals`, with the Node and Yarn the workspace downloads for its own `yarnInstall`. `lmnr/evals` stays its own Yarn project: the workspace's `setUpYarn` excludes `lmnr`, so nothing under it reaches the root `package.json` or `yarn.lock` |
+| `checkEvalTypes` | `tsc --noEmit` over `lmnr/evals` in strict mode, because `tsx` runs the evals without checking types. A type error fails the run before the image is built. `runEval` depends on it, and `setUpEval` does not |
 | `buildDockerImage` | Builds the image. `lmnr.gradle` passes the eval's `env/client-extensions.list` as `client.extensions.include`, so the workspace's `client-extensions.gradle` excludes `buildDockerImage`, `deploy`, and `dockerDeploy` for every other client extension, and only the listed ones are staged into `build/docker/client-extensions` |
 | `tagLiferayImage` | Tags `<workspace>-liferay:<product>` as `liferay:local` |
 | `startLiferay` | `docker compose up --detach database liferay`, then a wait for `/c/portal/status`. No client extension is deployed after start: they are in the image |
@@ -77,11 +78,11 @@ To keep the environment after the run, for example to read what the agent built,
 
 Every Compose call goes through `docker_compose` in `scripts/_common.sh` with `LIFERAY_COMPOSE_OVERRIDES=lmnr`, plus the eval's `env/docker-compose.yaml` for the Liferay tasks when it exists.
 
-`lmnr/evals/lib/agent-task.ts` reads `.claude/skills` relative to the working directory and throws when it finds nothing, which is why `runEval` runs from the workspace root and calls `tsx` directly rather than through Yarn.
+`lmnr/evals/lib/agentTask.ts` reads `.claude/skills` relative to the working directory and throws when it finds nothing, which is why `runEval` runs from the workspace root and calls `tsx` directly rather than through Yarn.
 
 `runEval` uses `tsx`, not `yarn lmnr eval`. The CLI bundles the eval with esbuild and runs it in a sandbox, which breaks the Claude Agent SDK's `createRequire(import.meta.url)`.
 
-The eval's agent may not edit `.agents` or `.claude` (`disallowedTools` in `agent-task.ts`), so every run tests the same skills, and may not read or edit `lmnr`.
+The eval's agent may not edit `.agents` or `.claude` (`disallowedTools` in `agentTask.ts`), so every run tests the same skills, and may not read or edit `lmnr`.
 
 ### Report the Result
 
@@ -154,6 +155,21 @@ Laminar is self hosted from `docker-compose-lmnr.yaml`, an override of the works
 
 This Postgres is Laminar's own. Liferay's is the workspace `database` service; the two share no port, container name, network, or volume.
 
+The eval code reads these addresses and the sign in users from `lmnr/evals/lib/config.ts`, which takes each from an environment variable and falls back to the values above. `lmnr.gradle` reads the same variables with the same defaults for its own checks and passes what it resolved to `runEval`:
+
+| Variable | Default |
+| --- | --- |
+| `LAMINAR_BASE_URL` | `http://localhost` |
+| `LAMINAR_FRONTEND_PORT` | `9667` |
+| `LAMINAR_GRPC_PORT` | `9001` |
+| `LAMINAR_HTTP_PORT` | `9000` |
+| `LAMINAR_USER_EMAIL` | `test@liferay.com` |
+| `LIFERAY_USER_EMAIL` | `test@liferay.com` |
+| `LIFERAY_USER_PASSWORD` | `test` |
+| `PORTAL_URL` | `http://localhost:8080` |
+
+The variables change only where the harness and the evals look. The host ports themselves are set in the Compose files.
+
 The harness treats Laminar as ready when the sign in call that `lmnr/evals/lib/bootstrap.ts` makes returns a `token`. The dashboard itself answers `307` well before that.
 
 ## Troubleshooting
@@ -167,15 +183,15 @@ The harness treats Laminar as ready when the sign in call that `lmnr/evals/lib/b
 | `Unable to find …/lmnr/evals/<eval>/<eval>.eval.ts` | The name is not a folder with a matching `<eval>.eval.ts`. List the folders in `lmnr/evals` |
 | `Pass the eval name, for example: "-Plmnr.eval=create-site"` | `runEval`, `setUpEval`, `startLiferay`, or `buildDockerImage` was run without `-Plmnr.eval` |
 | `Unable to reach Laminar at …` | Laminar is down. Run `startLaminar` |
-| `401` from Laminar during the eval | The SDK defaulted to `api.lmnr.ai`. Every eval must pass `config` from `lmnr/evals/lib/bootstrap.ts` to `evaluate`; it sets `baseUrl: 'http://localhost'`, `httpPort: 9000`, `grpcPort: 9001` |
-| `401` with the config correct | The project API key in that `config` comes from a sign in at import time, so that sign in failed: check Laminar is up. Never hardcode a key; it goes stale when the Postgres volume is recreated |
+| `401` from Laminar during the eval | The SDK defaulted to `api.lmnr.ai`. Every eval must run through `runEvaluation` in `lmnr/evals/lib/runEvaluation.ts`, which passes `evaluate` the `config` that `bootstrap()` returns, with `baseUrl`, `httpPort`, and `grpcPort` from `lmnr/evals/lib/config.ts` |
+| `401` with the config correct | The project API key in that `config` comes from the sign in `bootstrap()` makes when the eval starts, so that sign in failed: check Laminar is up. Never hardcode a key; it goes stale when the Postgres volume is recreated |
 | The `Check results at` link does not open | The link uses `frontendPort` from the same `config`, which must match the dashboard's host port (9667). The SDK default is 5667 |
 | The agent fails to authenticate with Anthropic | `CLAUDE_CODE_OAUTH_TOKEN` is not set, or `.env` is not at the workspace root |
 | `No skills found in .claude/skills` | The eval ran from the wrong working directory. Run it from the workspace root |
 | `No compose override file found at …` | `LIFERAY_COMPOSE_OVERRIDES` names a path that does not exist. Check the eval's `env/docker-compose.yaml` |
 | `403` on `/o/*` from the evaluators | The BasicAuth verifier is missing. Check that the eval's `docker-compose.yaml` does not remove it |
 | `404` on `/o/mcp` | The eval's `docker-compose.yaml` turned off `LPD-63311` or removed the MCP config. Expected for an eval where the agent sets up MCP |
-| No LLM token or cost data on the spans | The agent SDK runs `claude` as a separate process. `lmnr/evals/lib/agent-task.ts` wraps `query` with `Laminar.wrapClaudeAgentQuery` for this |
+| No LLM token or cost data on the spans | The agent SDK runs `claude` as a separate process. `lmnr/evals/lib/agentTask.ts` wraps `query` with `Laminar.wrapClaudeAgentQuery` for this |
 
 ## Related Skills
 

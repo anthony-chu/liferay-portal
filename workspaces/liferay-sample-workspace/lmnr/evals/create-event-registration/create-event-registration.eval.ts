@@ -3,11 +3,18 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later OR LicenseRef-Liferay-DXP-EULA-2.0.0-2023-06
  */
 
-import {createAgentTask} from '../lib/agent-task.ts';
-import {skillsInvokedEvaluator} from '../lib/evaluators.ts';
-import {fetchLiferay, fetchObjectEntries} from '../lib/liferay.ts';
-import {runEvaluation} from '../lib/run-evaluation.ts';
-import {words} from '../lib/words.ts';
+import {createAgentTask} from '../lib/agentTask';
+import {skillsInvokedEvaluator} from '../lib/evaluators';
+import {
+	type LiferayPage,
+	type ObjectDefinition,
+	type ObjectEntry,
+	type ObjectField,
+	fetchLiferay,
+	fetchObjectEntries,
+} from '../lib/liferay';
+import {runEvaluation} from '../lib/runEvaluation';
+import {words} from '../lib/words';
 
 const data = [
 	{
@@ -17,6 +24,20 @@ const data = [
 		},
 	},
 ];
+
+interface FieldRequirement {
+	alternatives: string[][];
+	businessTypes?: string[];
+	required?: boolean;
+}
+
+interface ObjectsResult {
+	objects: {
+		entries: string[];
+		fields: string[];
+		name: string;
+	}[];
+}
 
 const STRUCTURED_OUTPUT_SCHEMA = {
 	additionalProperties: false,
@@ -64,7 +85,7 @@ const STRUCTURED_OUTPUT_SCHEMA = {
  * a name or a start date says nothing, while a registration with no company or no dietary
  * restrictions is an ordinary one: the reference seed data leaves both empty.
  */
-const EVENT_FIELDS = [
+const EVENT_FIELDS: FieldRequirement[] = [
 	{alternatives: [['description']]},
 	{alternatives: [['start']], required: true},
 	{alternatives: [['end']]},
@@ -75,7 +96,7 @@ const EVENT_FIELDS = [
 
 const PICKLIST_TYPES = ['MultiselectPicklist', 'Picklist'];
 
-const REGISTRATION_FIELDS = [
+const REGISTRATION_FIELDS: FieldRequirement[] = [
 	{alternatives: [['email']], required: true},
 	{alternatives: [['company'], ['organization']]},
 	{alternatives: [['dietary']], businessTypes: PICKLIST_TYPES},
@@ -83,20 +104,24 @@ const REGISTRATION_FIELDS = [
 	{alternatives: [['name']], required: true},
 ];
 
-const fieldWords = (field) =>
-	new Set([...words(field.name), ...words(field.label?.en_US ?? '')]);
+function fieldWords(field: ObjectField) {
+	return new Set([...words(field.name), ...words(field.label?.en_US ?? '')]);
+}
 
 /**
  * The definition's fields that satisfy each requirement, in order, or null when one is
  * missing. Each field satisfies one requirement at most, so `endDate` cannot stand in for
  * the start date as well.
  */
-const matchFields = (definition, requirements) => {
+function matchFields(
+	definition: ObjectDefinition,
+	requirements: FieldRequirement[]
+) {
 	const candidates = definition.objectFields.filter(
 		(field) => !field.system && field.businessType !== 'Relationship'
 	);
 
-	const matched = [];
+	const matched: ObjectField[] = [];
 
 	for (const {alternatives, businessTypes} of requirements) {
 		const field = candidates.find((candidate) => {
@@ -123,14 +148,19 @@ const matchFields = (definition, requirements) => {
 	}
 
 	return matched;
-};
+}
 
 /** Present rather than truthy, so a value such as 0 counts. */
-const hasValue = (value) =>
-	value !== null && value !== undefined && value !== '';
+function hasValue(value: unknown) {
+	return value !== null && value !== undefined && value !== '';
+}
 
 /** Entries holding a value in every field whose requirement is `required`. */
-const completeEntries = (entries, fields, requirements) => {
+function completeEntries(
+	entries: ObjectEntry[],
+	fields: ObjectField[],
+	requirements: FieldRequirement[]
+) {
 	const requiredFields = fields.filter(
 		(_, index) => requirements[index].required
 	);
@@ -138,7 +168,7 @@ const completeEntries = (entries, fields, requirements) => {
 	return entries.filter((entry) =>
 		requiredFields.every((field) => hasValue(entry[field.name]))
 	);
-};
+}
 
 /**
  * Read from the portal rather than from what the agent reports, so the score follows what
@@ -146,14 +176,13 @@ const completeEntries = (entries, fields, requirements) => {
  * the dietary restrictions from a set list, a one to many relationship from Event to
  * Registration, and an event with a registration that belongs to it.
  */
-const objectsCreatedEvaluator = async () => {
+async function objectsCreatedEvaluator() {
 	try {
-		const definitionsResponse = await fetchLiferay(
-			'/o/object-admin/v1.0/object-definitions',
-			{pageSize: 200}
-		);
+		const definitionsResponse = await fetchLiferay<
+			LiferayPage<ObjectDefinition>
+		>('/o/object-admin/v1.0/object-definitions', {pageSize: 200});
 
-		const definitions = (definitionsResponse.items ?? []).filter(
+		const definitions = definitionsResponse.items.filter(
 			(definition) => !definition.system
 		);
 
@@ -223,9 +252,11 @@ const objectsCreatedEvaluator = async () => {
 		return 0.0;
 	}
 	catch (error) {
+		console.error(error);
+
 		return 0.0;
 	}
-};
+}
 
 await runEvaluation({
 	data,
@@ -233,6 +264,6 @@ await runEvaluation({
 		'Objects created': objectsCreatedEvaluator,
 		'Skills invoked': skillsInvokedEvaluator,
 	},
-	executor: createAgentTask(STRUCTURED_OUTPUT_SCHEMA),
+	executor: createAgentTask<ObjectsResult>(STRUCTURED_OUTPUT_SCHEMA),
 	groupName: 'Create event registration',
 });

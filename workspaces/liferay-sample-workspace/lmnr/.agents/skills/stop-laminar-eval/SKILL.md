@@ -50,7 +50,7 @@ Only when the user explicitly asks to wipe the history. **Confirm before running
 docker compose --file docker-compose.yaml --file docker-compose-lmnr.yaml down --volumes app-server clickhouse frontend init postgres quickwit
 ```
 
-`--volumes` deletes Laminar's Postgres, ClickHouse, and Quickwit volumes and its secrets, so every recorded trace and eval run is gone for good. The next run still works: `lmnr/evals/lib/bootstrap.ts` recreates the Laminar workspace, project, and API key at import time.
+`--volumes` deletes Laminar's Postgres, ClickHouse, and Quickwit volumes and its secrets, so every recorded trace and eval run is gone for good. The next run still works: `lmnr/evals/lib/bootstrap.ts` recreates the Laminar workspace, project, and API key when the eval starts.
 
 ### Verify
 

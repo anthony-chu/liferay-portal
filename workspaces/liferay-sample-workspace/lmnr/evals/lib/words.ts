@@ -7,7 +7,7 @@ const IDENTIFIER_WORD = /[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+/g;
 
 /** Words in an identifier, however cased or separated: `dietaryRestrictions` -> dietary, restrictions. */
 export function words(value: string) {
-	const matched = String(value ?? '').match(IDENTIFIER_WORD) ?? [];
+	const matched = value.match(IDENTIFIER_WORD) ?? [];
 
 	return matched.map((word) => word.toLowerCase());
 }

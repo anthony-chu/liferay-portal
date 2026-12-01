@@ -3,15 +3,51 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later OR LicenseRef-Liferay-DXP-EULA-2.0.0-2023-06
  */
 
-export const LIFERAY_AUTH = `Basic ${Buffer.from('test@liferay.com:test').toString('base64')}`;
+import {config} from './config';
 
-export const LIFERAY_URL = 'http://localhost:8080';
+const {userEmail, userPassword} = config.liferay;
 
-export async function fetchLiferay(
+export const LIFERAY_AUTH = `Basic ${Buffer.from(`${userEmail}:${userPassword}`).toString('base64')}`;
+
+export interface LiferayPage<T> {
+	items: T[];
+}
+
+export interface ObjectDefinition {
+	name: string;
+	objectFields: ObjectField[];
+	objectRelationships?: ObjectRelationship[];
+	restContextPath: string;
+	system?: boolean;
+	titleObjectFieldName?: string;
+}
+
+export interface ObjectEntry {
+	id: number;
+	[name: string]: unknown;
+}
+
+export interface ObjectField {
+	businessType: string;
+	defaultValue?: unknown;
+	label?: Record<string, string>;
+	name: string;
+	state?: boolean;
+	system?: boolean;
+}
+
+export interface ObjectRelationship {
+	name: string;
+	objectDefinitionName2: string;
+	reverse: boolean;
+	type: string;
+}
+
+export async function fetchLiferay<T>(
 	path: string,
 	searchParams: Record<string, number | string> = {}
-) {
-	const url = new URL(path, LIFERAY_URL);
+): Promise<T> {
+	const url = new URL(path, config.liferay.url);
 
 	for (const [name, value] of Object.entries(searchParams)) {
 		url.searchParams.set(name, String(value));
@@ -25,22 +61,26 @@ export async function fetchLiferay(
 		throw new Error(`${response.status} from ${url}`);
 	}
 
-	return response.json();
+	return response.json() as Promise<T>;
 }
 
-export async function fetchObjectDefinition(name: string) {
-	const definitionsResponse = await fetchLiferay(
-		'/o/object-admin/v1.0/object-definitions',
-		{filter: `name eq '${name}'`}
-	);
+export async function fetchObjectDefinition(
+	name: string
+): Promise<ObjectDefinition | undefined> {
+	const definitionsResponse = await fetchLiferay<
+		LiferayPage<ObjectDefinition>
+	>('/o/object-admin/v1.0/object-definitions', {filter: `name eq '${name}'`});
 
 	return definitionsResponse.items[0];
 }
 
-export async function fetchObjectEntries(definition) {
-	const entriesResponse = await fetchLiferay(definition.restContextPath, {
-		pageSize: 200,
-	});
+export async function fetchObjectEntries<T extends ObjectEntry = ObjectEntry>(
+	definition: ObjectDefinition
+) {
+	const entriesResponse = await fetchLiferay<LiferayPage<T>>(
+		definition.restContextPath,
+		{pageSize: 200}
+	);
 
-	return entriesResponse.items ?? [];
+	return entriesResponse.items;
 }
