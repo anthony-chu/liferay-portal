@@ -75,16 +75,7 @@ const STRUCTURED_OUTPUT_SCHEMA = {
 	type: 'object',
 };
 
-/**
- * The fields the prompt asks each object for, as the words that identify them. A field
- * counts when its name or label carries every word of one alternative, however cased or
- * separated, so `startDate`, `eventStartDate` and "Start Date" all satisfy the start date.
- * Name comes last because it is the least specific: `companyName` is the company.
- *
- * Every field has to exist, but only a `required` one has to hold a value. An entry without
- * a name or a start date says nothing, while a registration with no company or no dietary
- * restrictions is an ordinary one: the reference seed data leaves both empty.
- */
+/** Name comes last because `companyName` is the company. Only a `required` field has to hold a value. */
 const EVENT_FIELDS: FieldRequirement[] = [
 	{alternatives: [['description']]},
 	{alternatives: [['start']], required: true},
@@ -108,11 +99,7 @@ function fieldWords(field: ObjectField) {
 	return new Set([...words(field.name), ...words(field.label?.en_US ?? '')]);
 }
 
-/**
- * The definition's fields that satisfy each requirement, in order, or null when one is
- * missing. Each field satisfies one requirement at most, so `endDate` cannot stand in for
- * the start date as well.
- */
+/** Each field satisfies one requirement at most, so `endDate` cannot also stand in for the start date. */
 function matchFields(
 	definition: ObjectDefinition,
 	requirements: FieldRequirement[]
@@ -150,12 +137,10 @@ function matchFields(
 	return matched;
 }
 
-/** Present rather than truthy, so a value such as 0 counts. */
 function hasValue(value: unknown) {
 	return value !== null && value !== undefined && value !== '';
 }
 
-/** Entries holding a value in every field whose requirement is `required`. */
 function completeEntries(
 	entries: ObjectEntry[],
 	fields: ObjectField[],
@@ -170,12 +155,6 @@ function completeEntries(
 	);
 }
 
-/**
- * Read from the portal rather than from what the agent reports, so the score follows what
- * was built: an Event object and a Registration object with the fields the prompt lists,
- * the dietary restrictions from a set list, a one to many relationship from Event to
- * Registration, and an event with a registration that belongs to it.
- */
 async function objectsCreatedEvaluator() {
 	try {
 		const definitionsResponse = await fetchLiferay<

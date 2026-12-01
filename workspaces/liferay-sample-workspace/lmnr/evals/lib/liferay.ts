@@ -29,9 +29,10 @@ export interface ObjectEntry {
 
 export interface ObjectField {
 	businessType: string;
-	defaultValue?: unknown;
+	defaultValue?: string;
 	label?: Record<string, string>;
 	name: string;
+	required?: boolean;
 	state?: boolean;
 	system?: boolean;
 }

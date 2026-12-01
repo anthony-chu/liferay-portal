@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later OR LicenseRef-Liferay-DXP-EULA-2.0.0-2023-06
  */
 
+import * as chrono from 'chrono-node';
 import {existsSync} from 'node:fs';
 import {type Page, chromium} from 'playwright';
 
@@ -128,20 +129,13 @@ const STRUCTURED_OUTPUT_SCHEMA = {
 	type: 'object',
 };
 
-/** Objects the `event-registration-batch` client extension deploys as a precondition. */
-const EVENT_OBJECT_NAME = 'Event';
-
-const REGISTRATION_OBJECT_NAME = 'Registration';
-
-/** Compared shape-insensitively: agents pick their own casing and word separators. */
 function normalize(value: string) {
 	const lowerCase = value.toLowerCase();
 
 	return lowerCase.replace(/[^a-z0-9]/g, '');
 }
 
-/** Words too common to identify anything on their own. */
-const GENERIC_WORDS = new Set([
+const GENERIC_FIELD_LABELS = new Set([
 	'address',
 	'code',
 	'data',
@@ -159,39 +153,30 @@ const GENERIC_WORDS = new Set([
 	'value',
 ]);
 
-function distinctiveWords(value: string) {
+function keywords(value: string) {
 	return new Set(
 		words(value).filter(
-			(word) => word.length >= 4 && !GENERIC_WORDS.has(word)
+			(word) => word.length >= 4 && !GENERIC_FIELD_LABELS.has(word)
 		)
 	);
 }
 
-/**
- * Whether a rendered control or label stands in for an object field.
- *
- * Compared on distinctive words rather than whole identifiers, because this asks whether the
- * field is *rendered*, not whether the markup adopts the object's exact vocabulary. A dietary
- * control named `dietaryRequirement` renders the site's `dietaryRestrictions` field as far as
- * a visitor is concerned; whether it submits under the right key is the integration eval's
- * question. A field whose words are all generic falls back to an exact comparison, so a field
- * called plainly `name` cannot be satisfied by any control that merely mentions a name.
- */
-function corresponds(field: ObjectField, value: string) {
-	const fieldWords = distinctiveWords(
-		`${field.name} ${field.label?.en_US ?? ''}`
+function isFormTextForObjectField(objectField: ObjectField, formText: string) {
+	const objectFieldKeywords = keywords(
+		`${objectField.name} ${objectField.label?.en_US ?? ''}`
 	);
 
-	if (fieldWords.size === 0) {
-		return normalize(value) === normalize(field.name);
+	if (objectFieldKeywords.size === 0) {
+		return normalize(formText) === normalize(objectField.name);
 	}
 
-	const valueWords = distinctiveWords(value);
+	const formTextKeywords = keywords(formText);
 
-	return [...fieldWords].some((word) => valueWords.has(word));
+	return [...objectFieldKeywords].some((keyword) =>
+		formTextKeywords.has(keyword)
+	);
 }
 
-/** Every fragment key a page definition references, at any nesting depth. */
 function referencedFragmentKeys(node: unknown): string[] {
 	if (Array.isArray(node)) {
 		return node.flatMap(referencedFragmentKeys);
@@ -211,156 +196,136 @@ function referencedFragmentKeys(node: unknown): string[] {
 	});
 }
 
-/** A field a visitor fills in: system bookkeeping and relationship keys are neither. */
 function editableFields(definition: ObjectDefinition) {
 	return definition.objectFields.filter(
 		(field) => !field.system && field.businessType !== 'Relationship'
 	);
 }
 
-/**
- * Liferay reports "no default" as the string `null` on a field that never had one, so an
- * emptiness test alone would read every field as system-supplied.
- */
+/** Liferay returns the string "null" for a field with no default. */
 function hasDefaultValue(field: ObjectField) {
-	const value = field.defaultValue;
-
-	return (
-		value !== null &&
-		value !== undefined &&
-		value !== '' &&
-		value !== 'null'
-	);
+	return !!field.defaultValue && field.defaultValue !== 'null';
 }
 
-/**
- * A field the visitor is the source of. A state field, or one carrying a default, is the
- * system's to fill: a signup form that demanded the registration's status would be wrong
- * rather than thorough.
- */
 function visitorFields(definition: ObjectDefinition) {
 	return editableFields(definition).filter(
-		(field) => !field.state && !hasDefaultValue(field)
+		(field) => field.required && !field.state && !hasDefaultValue(field)
 	);
-}
-
-function isoDate(value?: string) {
-	return (value ?? '').slice(0, 10);
 }
 
 function upcomingEntries(entries: EventEntry[]) {
-	const today = new Date().toISOString().slice(0, 10);
+	const today = new Date();
 
-	const upcoming = entries.filter(
-		(entry) => isoDate(entry.endDate ?? entry.startDate) >= today
-	);
+	today.setUTCHours(0, 0, 0, 0);
+
+	const upcoming = entries.filter((entry) => {
+		const endDate = new Date(entry.endDate ?? entry.startDate ?? '');
+
+		return endDate.getTime() >= today.getTime();
+	});
 
 	return upcoming.length ? upcoming : entries;
 }
 
-function showsNumber(text: string, value?: number) {
-	return (
-		Number.isFinite(value) &&
-		new RegExp(`(^|\\D)${value}(\\D|$)`).test(text)
-	);
+function hasNumber(eventDetails: string, value: number) {
+	const numberStrings: string[] = eventDetails.match(/\d+/g) ?? [];
+
+	return numberStrings.includes(String(value));
 }
 
-function dateShown(text: string, entry: EventEntry) {
-	if (entry.dateRangeLabel && text.includes(entry.dateRangeLabel)) {
+function hasDate(eventDetails: string, entry: EventEntry) {
+	if (entry.dateRangeLabel && eventDetails.includes(entry.dateRangeLabel)) {
 		return true;
 	}
 
-	const date = isoDate(entry.startDate);
+	const startDate = new Date(entry.startDate ?? '');
 
-	if (!date) {
+	if (Number.isNaN(startDate.getTime())) {
 		return false;
 	}
 
-	if (text.includes(date)) {
-		return true;
-	}
-
-	const [year, month, day] = date.split('-').map(Number);
-
-	const startDate = new Date(date);
-
-	const monthNames = [
-		startDate.toLocaleString('en-US', {month: 'long', timeZone: 'UTC'}),
-		startDate.toLocaleString('en-US', {month: 'short', timeZone: 'UTC'}),
-		startDate.toLocaleString('en-GB', {month: 'short', timeZone: 'UTC'}),
+	const parsedDates = [
+		...chrono.en.parse(eventDetails),
+		...chrono.en.GB.parse(eventDetails),
 	];
 
-	const named = new RegExp(`\\b(${monthNames.join('|')})\\.?\\b`, 'i').test(
-		text
-	);
-
-	const numeric = new RegExp(
-		`(^|\\D)0?(${month}\\D0?${day}|${day}\\D0?${month})\\D(${year}|${year % 100})(\\D|$)`
-	).test(text);
-
-	return (
-		(named && new RegExp(`(^|\\D)0?${day}(\\D|$)`).test(text)) || numeric
+	return parsedDates.some(
+		({start}) =>
+			start.get('day') === startDate.getUTCDate() &&
+			start.get('month') === startDate.getUTCMonth() + 1 &&
+			(!start.isCertain('year') ||
+				start.get('year') === startDate.getUTCFullYear())
 	);
 }
 
-function locationShown(text: string, entry: EventEntry) {
-	const location = entry.location ?? '';
+function hasLocation(eventDetails: string, entry: EventEntry) {
+	if (!entry.location) {
+		return false;
+	}
 
-	return (
-		!location ||
-		text.includes(location) ||
-		text.includes(location.split(',')[0].trim())
+	const city = entry.location.split(',')[0];
+
+	return eventDetails.includes(city);
+}
+
+function isRelatedTo(objectEntry: ObjectEntry, relatedEntry: ObjectEntry) {
+	return Object.entries(objectEntry).some(
+		([key, value]) =>
+			key.startsWith('r_') &&
+			key.endsWith('Id') &&
+			value === relatedEntry.id
 	);
 }
 
-function spotsShown(
-	text: string,
+function hasSpots(
+	eventDetails: string,
 	entry: EventEntry,
 	registrationEntries: ObjectEntry[]
 ) {
-	const registrations = registrationEntries.filter((registration) =>
-		Object.entries(registration).some(
-			([key, value]) =>
-				key.startsWith('r_') && key.endsWith('Id') && value === entry.id
-		)
+	if (entry.spotsRemaining && hasNumber(eventDetails, entry.spotsRemaining)) {
+		return true;
+	}
+
+	if (!entry.capacity) {
+		return false;
+	}
+
+	const eventRegistrations = registrationEntries.filter((registrationEntry) =>
+		isRelatedTo(registrationEntry, entry)
 	);
 
-	return (
-		showsNumber(text, entry.spotsRemaining) ||
-		(entry.capacity !== undefined &&
-			showsNumber(text, entry.capacity - registrations.length))
-	);
+	return hasNumber(eventDetails, entry.capacity - eventRegistrations.length);
 }
 
-function eventPassages(
-	text: string,
+function eventDetailSnippets(
+	pageText: string,
 	entry: EventEntry,
 	eventEntries: EventEntry[]
 ) {
-	const otherNames = eventEntries
+	const otherEventNames = eventEntries
 		.filter((other) => other.id !== entry.id)
 		.map((other) => other.name);
 
-	const passages: string[] = [];
+	const snippets: string[] = [];
 
-	let index = text.indexOf(entry.name);
+	let index = pageText.indexOf(entry.name);
 
 	while (index !== -1) {
-		const rest = text.slice(index + entry.name.length);
+		const rest = pageText.slice(index + entry.name.length);
 
-		const ends = otherNames
+		const ends = otherEventNames
 			.map((name) => rest.indexOf(name))
 			.filter((position) => position !== -1);
 
-		passages.push(
-			text.slice(index, index + entry.name.length) +
+		snippets.push(
+			pageText.slice(index, index + entry.name.length) +
 				rest.slice(0, ends.length ? Math.min(...ends) : 600)
 		);
 
-		index = text.indexOf(entry.name, index + 1);
+		index = pageText.indexOf(entry.name, index + 1);
 	}
 
-	return passages;
+	return snippets;
 }
 
 async function fetchSiteFragments(
@@ -397,10 +362,6 @@ async function findSite(siteName: string) {
 	return sitesResponse.items.find((site) => site.name === siteName);
 }
 
-/**
- * What a visitor gets from a page once it has run in a browser, so a fragment that renders
- * its content with JavaScript counts the same as one that renders it on the server.
- */
 async function readRenderedPage(
 	browserPage: Page,
 	url: string
@@ -499,11 +460,9 @@ async function readSite(siteName: string): Promise<SiteInspection> {
 		await browser.close();
 	}
 
-	const eventDefinition = await fetchObjectDefinition(EVENT_OBJECT_NAME);
+	const eventDefinition = await fetchObjectDefinition('Event');
 
-	const registrationDefinition = await fetchObjectDefinition(
-		REGISTRATION_OBJECT_NAME
-	);
+	const registrationDefinition = await fetchObjectDefinition('Registration');
 
 	return {
 		eventDefinition,
@@ -520,15 +479,7 @@ async function readSite(siteName: string): Promise<SiteInspection> {
 	};
 }
 
-/**
- * Reads the built site once and derives every signal the checks below need: each page as
- * a visitor sees it, the fragments each page is built from, the site's own fragments, and
- * the two precondition objects with their entries.
- *
- * Memoized because the agent has already finished by the time any evaluator runs, so one
- * reading serves them all — and because rendering every page per check is slow enough to
- * matter.
- */
+/** Memoized, since rendering every page once per evaluator is slow. */
 const inspections = new Map<string, Promise<SiteInspection>>();
 
 function inspectSite(siteName: string) {
@@ -543,14 +494,12 @@ function inspectSite(siteName: string) {
 	return inspection;
 }
 
-/** Only the pages the agent says it created, so an initializer's extras cannot fail a check. */
 function reportedPages(pages: SitePage[], titles: string[]) {
 	const wanted = new Set(titles.map(normalize));
 
 	return pages.filter((page) => wanted.has(normalize(page.title)));
 }
 
-/** Turns a plain true/false check into a score, so an unexpected shape reads as 0. */
 function scored(check: (result: SiteResult) => boolean | Promise<boolean>) {
 	return async (output: AgentOutput<SiteResult>) => {
 		if (!output.result) {
@@ -594,7 +543,6 @@ const pagesCreatedEvaluator = scored(async (result) => {
 	);
 });
 
-/** Every fragment the agent reports is really on the site, under a set of its own. */
 const fragmentsCreatedEvaluator = scored(async (result) => {
 	const {fragments} = await inspectSite(result.site);
 
@@ -612,12 +560,6 @@ const fragmentsCreatedEvaluator = scored(async (result) => {
 	);
 });
 
-/**
- * Each page is composed from fragments, which is what makes the pieces rearrangeable: a
- * page built from fragments can be reordered in the editor while one built from raw
- * markup cannot. Liferay's own fragments count as much as the site's. Whether they render
- * what they should is left to the checks on the page content below.
- */
 const fragmentsOnPagesEvaluator = scored(async (result) => {
 	const {pages} = await inspectSite(result.site);
 
@@ -629,11 +571,6 @@ const fragmentsOnPagesEvaluator = scored(async (result) => {
 	);
 });
 
-/**
- * The upcoming events reach the page. Only the upcoming ones, because the prompt asks for
- * upcoming events and the seed data's dates are fixed, so a page that rightly leaves past
- * events out would otherwise fail as the calendar moves on.
- */
 const eventsRenderedEvaluator = scored(async (result) => {
 	const {eventDefinition, eventEntries, pages} = await inspectSite(
 		result.site
@@ -654,11 +591,6 @@ const eventsRenderedEvaluator = scored(async (result) => {
 	);
 });
 
-/**
- * Not just that the events are listed, but that each upcoming one carries the three details
- * the prompt asks for — when it is, where it is, and how many places are left — as a
- * visitor sees them, so a page passes on what it shows, whatever fields it reads.
- */
 const eventDetailsRenderedEvaluator = scored(async (result) => {
 	const {eventDefinition, eventEntries, pages, registrationEntries} =
 		await inspectSite(result.site);
@@ -671,26 +603,16 @@ const eventDetailsRenderedEvaluator = scored(async (result) => {
 
 	return reportedPages(pages, result.pages).some((page) =>
 		expected.every((entry) =>
-			eventPassages(page.text, entry, eventEntries).some(
-				(passage) =>
-					dateShown(passage, entry) &&
-					locationShown(passage, entry) &&
-					spotsShown(passage, entry, registrationEntries)
+			eventDetailSnippets(page.text, entry, eventEntries).some(
+				(eventDetails) =>
+					hasDate(eventDetails, entry) &&
+					hasLocation(eventDetails, entry) &&
+					hasSpots(eventDetails, entry, registrationEntries)
 			)
 		)
 	);
 });
 
-/**
- * The signup page renders a form asking for everything the Registration object needs.
- *
- * Each field has to reach the visitor as its own control, or at least its own label — see
- * `corresponds` for why that match is made on words rather than on the exact field name.
- * Controls are claimed one at a time, so a single `<select>` cannot satisfy every field.
- *
- * This is a rendering check. It does not submit the form, and it does not require the
- * markup to carry the object's field names: both belong to the integration eval.
- */
 const registrationFormRenderedEvaluator = scored(async (result) => {
 	const {eventEntries, pages, registrationDefinition} = await inspectSite(
 		result.site
@@ -704,7 +626,7 @@ const registrationFormRenderedEvaluator = scored(async (result) => {
 
 	const candidates = reportedPages(pages, result.pages);
 
-	const allFieldsRendered = (page: SitePage) => {
+	const hasAllFields = (page: SitePage) => {
 		const claimed = new Set<number>();
 
 		const matched = fields.filter((field) => {
@@ -714,7 +636,7 @@ const registrationFormRenderedEvaluator = scored(async (result) => {
 				}
 
 				return control.values.some((value) =>
-					corresponds(field, value)
+					isFormTextForObjectField(field, value)
 				);
 			});
 
@@ -724,7 +646,9 @@ const registrationFormRenderedEvaluator = scored(async (result) => {
 				return true;
 			}
 
-			return page.labels.some((text) => corresponds(field, text));
+			return page.labels.some((text) =>
+				isFormTextForObjectField(field, text)
+			);
 		});
 
 		return matched.length === fields.length;
@@ -732,8 +656,7 @@ const registrationFormRenderedEvaluator = scored(async (result) => {
 
 	const eventNames = new Set(eventEntries.map((entry) => entry.name));
 
-	/** "the person picks which event they want" — the form needs an event control. */
-	const picksAnEvent = (page: SitePage) =>
+	const hasEventPicker = (page: SitePage) =>
 		page.controls.some(
 			(control) =>
 				control.values.some((value) =>
@@ -743,16 +666,10 @@ const registrationFormRenderedEvaluator = scored(async (result) => {
 
 	return (
 		!!fields.length &&
-		candidates.some((page) => allFieldsRendered(page) && picksAnEvent(page))
+		candidates.some((page) => hasAllFields(page) && hasEventPicker(page))
 	);
 });
 
-/**
- * A menu across the top of every page, linking the pages that were created, with nothing
- * broken behind it. Read off the rendered pages rather than the navigation menu entity:
- * a menu built from the site's page hierarchy has no entity of its own, its items point
- * at layouts by reference code rather than by URL, and a link is only good if it resolves.
- */
 const menuLinksEvaluator = scored(async (result) => {
 	const {pages} = await inspectSite(result.site);
 

@@ -886,6 +886,11 @@ bundle-name@^4.1.0:
   dependencies:
     run-applescript "^7.0.0"
 
+chrono-node@2.10.3:
+  version "2.10.3"
+  resolved "https://registry.yarnpkg.com/chrono-node/-/chrono-node-2.10.3.tgz#8f45d31a3da7ca5e9bdab6f2606ee66a7cecf985"
+  integrity sha512-MOfrzXgSMZTH4SZ5gyRKQCVwiCrCKY+uYkSJiWoRLXS88DA6WGJm8UjgS+VVEuUQeew/UUXaxrO+SeDn/WCisg==
+
 cjs-module-lexer@^1.2.2:
   version "1.4.3"
   resolved "https://registry.yarnpkg.com/cjs-module-lexer/-/cjs-module-lexer-1.4.3.tgz#0f79731eb8cfe1ec72acd4066efac9d61991b00d"
