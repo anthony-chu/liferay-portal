@@ -52,7 +52,7 @@ Source: `SAPAccessControlPolicy` and `SAPEntryLocalServiceImpl` in `modules/apps
 
 Publishing an object does not make its entries readable. Page level VIEW does not confer entry level VIEW, and a **Collection element, rendered on the server, does not sidestep this** — it evaluates entry permissions as the visiting user, so an object backed listing renders **empty** for Guest while looking right to you.
 
-Grant it in the tree, never by hand — `resource-permissions.json`, `scope` `"1"` to grant across the company. Procedure and the scope table: `rules/site-initializer-format.md`.
+Grant it in the tree, never by hand — `resource-permissions.json`, `scope` `"1"` to grant across the company. Procedure and the scope table: `rules/site-initializer-root-files.md`.
 
 ## An Object Has Two Resources
 

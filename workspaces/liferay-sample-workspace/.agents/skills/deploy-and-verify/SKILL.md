@@ -84,7 +84,7 @@ The bundle symbolic name comes from `Bundle-SymbolicName` in `bnd.bnd`. A client
 **For a `batch` or `siteInitializer` CET, `STARTED` is not the end of its work.** Wait for what the bundle does after it starts:
 
 - **`batch`:** each file logs `Started batch engine import task <id>` and `Finished batch engine import task <id> in N ms` (`BatchEngineImportTaskExecutorImpl`). On a **redeploy** the bundle logs `STARTED` first and the tasks run seconds later, after its OAuth application's configuration event; on a first deploy they ran before `STARTED`. So wait until as many tasks have finished, since your own deploy, as there are batch files, then read each task's `executeStatus` (`GET /o/headless-batch-engine/v1.0/import-task/{id}`): "Finished" is logged for a failed task too, and a failed file does not stop the later ones. Measured on 2026.Q2.7.
-- **`siteInitializer`:** wait for `Initialized <siteName> for group <id> in N ms` (`BundleSiteInitializer`), taking the log mark just before your own deploy, one initializer at a time (`rules/site-initializer-format.md`).
+- **`siteInitializer`:** wait for `Initialized <siteName> for group <id> in N ms` (`BundleSiteInitializer`), taking the log mark just before your own deploy, one initializer at a time (`rules/site-initializer-runs.md`).
 
 ### Smoke Check
 
@@ -114,6 +114,138 @@ When STARTED never appears:
   - Set the level for the session in Server Administration → Log Levels.
 
   To debug, check by effect, for example a field the module writes, rather than by its log.
+
+## Site Initializer Changes
+
+The facts behind these steps, what another run does and how to read its log, are in `rules/site-initializer-runs.md`. The tree's format is in `rules/site-initializer-format.md`.
+
+The site initializer CET tree is the **single source of truth** for the site. Build the site by triggering the initializer, then iterate by editing the source tree and applying each change by the cheapest reliable path. Always edit the source files first; never hand edit the live site as the authoritative copy.
+
+| Change Type | How to Apply It | Delete the Site? |
+| --- | --- | --- |
+| Theme CSS content (CET already bound to the master) | Deploy the `themeCSS` CET (`blade gw deploy`) — it serves CSS live | No |
+| Binding a `themeCSS` CET or style book onto the master | Edit the master `page-definition.json` `settings`, then redeploy the initializer with a clean build | No |
+| Object definition or data | `object-admin` API, or edit the `object-definitions` directory and redeploy with a clean build | No |
+| Fragment content, new fragment, page composition | Edit the source tree, then **redeploy the initializer with a clean build** — the new run upserts | No |
+| Removing a page, or a broken/ambiguous upsert | Full reprovision: delete the site, recreate from the initializer | Yes |
+
+### Fire the Initializer Again
+
+Edit the source tree, then `blade gw clean deploy` the initializer. A bare `deploy` ships the stale zip, and a fragment change and a page change need a deploy order (`rules/site-initializer-runs.md` → "Firing the Initializer Again").
+
+### Apply a Fragment Change
+
+Fragments live in the initializer tree under `fragments/group/<collection-key>/fragments/<fragment-name>`. To change a fragment, edit those source files and fire the initializer again (clean redeploy) — and keep the deploy order from `rules/site-initializer-runs.md` → "Firing the Initializer Again" when the fragment is placed on initializer pages: fragment initializer first (upserts the FragmentEntry), the initializer that has the pages second (snapshots the code into `fragmententrylink` again).
+
+### Reprovision
+
+For removals, or when an upsert leaves the site in a doubtful state, delete the site and redeploy the initializer:
+
+```bash
+# Step 1. Delete the existing site — address it by its EXTERNAL REFERENCE CODE in the path,
+#    not its numeric ID (a numeric ID in this path returns 404).
+
+curl \
+	--request DELETE \
+	--silent \
+	--url "http://localhost:${PORT}/o/headless-admin-site/v1.0/sites/<site-erc>" \
+	--user "test@liferay.com:test"
+
+# Step 2. Redeploy the initializer CET. A siteInitializer CET that declares a
+#    siteExternalReferenceCode autoprovisions the site on deploy.
+#
+#    Liferay retriggers the initializer when the file install watcher sees a CHANGED
+#    zip in bundles/osgi/client-extensions — not when the Gradle task runs. Gradle's
+#    up to date check is content based, so with no source edit `blade gw deploy`
+#    prints BUILD SUCCESSFUL / "N up to date", rewrites nothing, and the site stays
+#    deleted. Force a new artifact when reprovisioning without a source change:
+
+rm -f bundles/osgi/client-extensions/<name>.zip
+
+cd client-extensions/<name> && blade gw clean deploy
+```
+
+Confirm the initializer actually ran — the count must increase, and `BUILD SUCCESSFUL` alone does not prove it did:
+
+```bash
+grep --count "Initializing <Site Name>" bundles/tomcat/logs/catalina.out
+```
+
+#### Do the Whole Cycle in One Command
+
+Run the steps by hand and you will eventually wait on a counter that already advanced, or read the previous run's log as if it were this one. Both cost minutes and neither announces itself. Capture the count **before** deleting, then block until it exceeds that:
+
+```bash
+#!/usr/bin/env bash
+
+#
+# reprovision.sh — delete the site, redeploy the initializer, wait, report.
+#
+
+set -o errexit
+set -o nounset
+set -o pipefail
+
+SITE_ERC="${SITE_ERC:?set SITE_ERC}"
+SITE_NAME="${SITE_NAME:?set SITE_NAME}"     # The "Initializing <SITE_NAME>" log string
+CET="${CET:?set CET}"                       # The client-extensions/<CET> directory
+PORT="${PORT:-8080}"
+LOG=bundles/tomcat/logs/catalina.out
+
+before=$(grep --count "Initializing ${SITE_NAME}" "${LOG}" || echo 0)
+
+curl \
+	--output /dev/null \
+	--request DELETE \
+	--silent \
+	--url "http://localhost:${PORT}/o/headless-admin-site/v1.0/sites/${SITE_ERC}" \
+	--user "test@liferay.com:test"
+
+rm -f "bundles/osgi/client-extensions/${CET}.zip"
+(cd "client-extensions/${CET}" && blade gw clean deploy >/dev/null)
+
+for _ in $(seq 1 100); do
+	[[ $(grep --count "Initializing ${SITE_NAME}" "${LOG}" || echo 0) -gt ${before} ]] && break
+	sleep 3
+done
+
+sleep 6   # Let the handlers finish after the "Initializing" line appears
+
+awk -v n=$((before + 1)) '/Initializing '"${SITE_NAME}"'/{c++} c>=n' "${LOG}" \
+	| grep --extended-regexp 'Invoking|Initialized|InitializationException|MustNotBeReserved'
+```
+
+Two details that are easy to get wrong by hand:
+
+- **`before` must be read before the delete**, not after the deploy. Reading it late means comparing the new run against itself, and the loop spins until it times out on a build that actually succeeded.
+- **The `Initializing` line is not the end of the run.** Handlers keep logging after it, so sampling immediately shows a partial list and a missing handler reads as a failure. The `sleep 6` covers this; for a large tree, assert on the `Initialized <Site> ... in N ms` line instead.
+
+The final `awk` prints only the newest run, which is the comparison that matters — see "Verify the Run" below, and `rules/site-initializer-runs.md` → "Reading the Log" for reading the timings.
+
+### Verify the Run
+
+Grep the handler log for whatever you just added, not only the object ones:
+
+```bash
+grep --extended-regexp 'Initializing|Invoking (addOrUpdateListTypeDefinitions|addObjectDefinitions|addOrUpdateObjectRelationships|addOrUpdateLayouts|addOrUpdateLayoutsContent|addLayoutPageTemplates|addStyleBookEntries|addFragmentEntries|addOrUpdateResourcePermissions)' \
+	bundles/tomcat/logs/catalina.out | tail -20
+```
+
+When a handler you expected is simply missing from the output, dump every line for the run before concluding it did not fire:
+
+```bash
+awk '/Initializing <Site Name>/{n++} n>=1' bundles/tomcat/logs/catalina.out \
+	| grep --extended-regexp 'Invoking|Initializing'
+```
+
+`n>=1` prints from the first run onward, so raise the threshold to skip earlier runs — `n>=2` means "the second run and everything after it", not the second run alone. Set it to the total number of `Initializing` lines to see only the latest.
+
+Search for the cause of a rollback (a failed run leaves no site):
+
+```bash
+grep --extended-regexp 'InitializationException|MustNotBeReserved|Unable to transform' \
+	bundles/tomcat/logs/catalina.out | head
+```
 
 ## MultiCET Deployment Sequencing
 

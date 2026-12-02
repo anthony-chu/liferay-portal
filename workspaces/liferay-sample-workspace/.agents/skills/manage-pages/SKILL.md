@@ -7,7 +7,7 @@ name: manage-pages
 
 # Manage Pages
 
-Create and wire site pages, navigation menus, and page templates. The reliable path is to **author pages in the site initializer** (the `layouts` directory) and provision the site from it; live page creation through the Headless Admin Site API is kept only as a fallback. See `rules/site-initializer-format.md` for the source of truth and reprovision model.
+Create and wire site pages, navigation menus, and page templates. The reliable path is to **author pages in the site initializer** (the `layouts` directory) and provision the site from it; live page creation through the Headless Admin Site API is kept only as a fallback. See `rules/site-initializer-runs.md` for the source of truth and reprovision model.
 
 ## When to Invoke
 
@@ -35,7 +35,7 @@ Pages live in the initializer tree and come into being when the initializer is t
 
 #### Write `page.json`
 
-Create `site-initializer/layouts/<NN-page-name>/page.json`. The `NN` prefix controls creation order. Set the type, name, friendly URL, and any per role permissions (see the `page.json` format in `rules/site-initializer-format.md`):
+Create `site-initializer/layouts/<NN-page-name>/page.json`. The `NN` prefix controls creation order. Set the type, name, friendly URL, and any per role permissions (see the `page.json` format in `rules/site-initializer-pages.md`):
 
 ```json
 {
@@ -380,7 +380,7 @@ Liferay's Redirection (`RedirectEntry` exact entries and regex patterns for each
 - **Redirects are consulted before Liferay resolves any page or entry URL** (`FriendlyURLServlet.getRedirect`, the redirect provider first). An exact entry whose source is a live page's URL hides the page, and a pattern matching a live URL hides every page it matches. Check every source against the site's live URLs before writing it.
 - **There is no headless API and no site initializer handler** for either. Write exact entries from a module through `RedirectEntryLocalService.addRedirectEntry(groupId, destinationURL, null, permanent, sourceURL, serviceContext)`; the source has no leading slash (one is refused) and is normalized (`FriendlyURLNormalizer.normalizeWithEncoding`: lowercased, encoded), so compare in that form.
 - **A source whose first segment is reserved is refused** with a bare `LayoutFriendlyURLException`: the same keyword check as a page URL, so an object's `friendlyURLSeparator` (`venue/<slug>`) cannot be an exact source. A pattern is not checked that way.
-- **Patterns** are the group configuration `com.liferay.redirect.internal.configuration.RedirectPatternConfiguration`, a `String[]` of `"<regex> <destination> <user agent>"` (re2j; the regex is anchored at the start and matched against the URL without its leading slash; `$1` works in the destination; user agent `all`, `bot`, or `human`). A pattern redirect is always a `302`; an exact entry is `301` when permanent. Write them with `RedirectPatternConfigurationProvider.updatePatternStrings(groupId, entries)`; `site-settings.json` cannot carry them (`rules/site-initializer-format.md`).
+- **Patterns** are the group configuration `com.liferay.redirect.internal.configuration.RedirectPatternConfiguration`, a `String[]` of `"<regex> <destination> <user agent>"` (re2j; the regex is anchored at the start and matched against the URL without its leading slash; `$1` works in the destination; user agent `all`, `bot`, or `human`). A pattern redirect is always a `302`; an exact entry is `301` when permanent. Write them with `RedirectPatternConfigurationProvider.updatePatternStrings(groupId, entries)`; `site-settings.json` cannot carry them (`rules/site-initializer-root-files.md`).
 - A destination may be relative to the root (`/l/12345`); the browser resolves it on the host it asked.
 
 A plain JAX-RS application that exposes such writes must return itself from `getSingletons()`. Without it the whiteboard registers the application with no resource methods (`jaxrs:check` lists none), and every request answers `404` "No service was found".
@@ -452,7 +452,7 @@ Two more traps when you PUT the whole page:
 	- **Leave `scope` out of the reference.** A reference carrying one returns `400 IllegalArgumentException` ("…do not belong to the same scope…").
 	- **Validation depends on what the ERC names.** A display page template is rejected with `400` ("…does not point to a master page"), and the page stays unchanged; a page template takes the same code path (from source), though only the DPT case was run. An ERC that names **no** `LayoutPageTemplateEntry` is *accepted*: a typo, a page's ERC, or a utility page's ERC (`LFR-404-ERROR`). The response is `200`, the GET returns that ERC, and the page renders with **no** master. The only trace is a `WARN [LogUtil:34] Optional reference generated for missing LayoutPageTemplateEntry with external reference code <erc>`, logged once per spec. So check the ERC against `GET .../master-pages` before the PUT, and check the rendered page after it — neither the `200` nor the GET proves the master exists.
 	- **Such a dangling reference resolves at render time.** Create a master with that exact ERC later (`POST .../master-pages` with a chosen `externalReferenceCode` returns `200`) and the page picks it up with no new PUT. So a page can reference a master that a later deploy step creates.
-- **Scoping a `globalJS`/`globalCSS` CET to one page** goes in the spec's `settings.globalJSClientExtensions` / `globalCSSClientExtensions`. The shape is `{"clientExtensionConfig": {"loadType": "default", "scriptLocation": "head"}, "externalReferenceCode": "LXC:<cet-key>"}`. A bare `{"externalReferenceCode": "<cet-key>"}` returns `200`, round trips on GET, and loads nothing. Shape taken from a Page Editor write and diffed, and verified on 2026.Q3.2. This live PUT is the way to bind a CET to one page: in the initializer tree the same `settings` keys work on a master only (`rules/site-initializer-format.md`).
+- **Scoping a `globalJS`/`globalCSS` CET to one page** goes in the spec's `settings.globalJSClientExtensions` / `globalCSSClientExtensions`. The shape is `{"clientExtensionConfig": {"loadType": "default", "scriptLocation": "head"}, "externalReferenceCode": "LXC:<cet-key>"}`. A bare `{"externalReferenceCode": "<cet-key>"}` returns `200`, round trips on GET, and loads nothing. Shape taken from a Page Editor write and diffed, and verified on 2026.Q3.2. This live PUT is the way to bind a CET to one page: in the initializer tree the same `settings` keys work on a master only (`rules/site-initializer-design.md`).
 
 ### `headless-admin-site` Schema Gotchas
 

@@ -24,7 +24,7 @@ These hold on every site build whether or not the user asks for them. Do not wai
 
 	Keep it to as few projects as the classification rules permit, but **a whole site cannot be one project**. `siteInitializer` is `batch`; `themeCSS` is `frontend`; handlers are `microservice`; those three can never share a `client-extension.yaml`. The initializer project carries the `siteInitializer` plus **exactly one** `oAuthApplicationHeadlessServer` and nothing else — a theme or an `objectAction` added to it fails at `createClientExtensionConfig`, *after* the assemble tasks have already printed success. See `rules/client-extension-types.md` → "Which Types May Share a Project".
 
-	So the reproducible unit is the workspace, not a single directory. Express the site's look through what the initializer tree can carry — style book, master page, fragment CSS, `layout-set` settings, and a `themeCSS` CET **bound in the master's `page-definition.json` `settings.themeCSSClientExtension`** (ERC `"LXC:" + <config-erc>`), which cascades to every page and survives reprovision (`rules/site-initializer-format.md` → "Binding Design to the Master via `settings`"). The theme is still a sibling project (type classification rule), but its application is tree expressible — no manual Design → Theme step.
+	So the reproducible unit is the workspace, not a single directory. Express the site's look through what the initializer tree can carry — style book, master page, fragment CSS, `layout-set` settings, and a `themeCSS` CET **bound in the master's `page-definition.json` `settings.themeCSSClientExtension`** (ERC `"LXC:" + <config-erc>`), which cascades to every page and survives reprovision (`rules/site-initializer-design.md` → "Binding Design to the Master via `settings`"). The theme is still a sibling project (type classification rule), but its application is tree expressible — no manual Design → Theme step.
 
 1. **Objects are the data layer.** Model entities as Liferay Object definitions. Do not reach for web content structures or a Service Builder module for structured application data, even when the `modules` directory exists in the workspace.
 
@@ -58,7 +58,7 @@ Proceed only after the user confirms or corrects the scope list.
 
 #### Settle the Reprovision Surface Before Provisioning Once
 
-**This is the single largest time sink in a site build.** A whole class of change costs another run of the initializer each time it is discovered. "Reprovision" below means firing the initializer again with a **clean redeploy** — that run upserts pages, composition, and fragments onto the existing site (see `rules/site-initializer-format.md` → "Firing the initializer again UPSERTS"); delete + redeploy is only needed to *remove* things or recover from a doubtful upsert. Each cycle still costs a full wait to build, deploy, and import, and the *number* of cycles is decided here, before Phase 4, not later.
+**This is the single largest time sink in a site build.** A whole class of change costs another run of the initializer each time it is discovered. "Reprovision" below means firing the initializer again with a **clean redeploy** — that run upserts pages, composition, and fragments onto the existing site (see `rules/site-initializer-runs.md` → "Firing the Initializer Again"); delete + redeploy is only needed to *remove* things or recover from a doubtful upsert. Each cycle still costs a full wait to build, deploy, and import, and the *number* of cycles is decided here, before Phase 4, not later.
 
 | Change | Cost after the first provision |
 | --- | --- |
@@ -91,7 +91,7 @@ Five silent failures account for most of the rework in this pack. Each one build
 | Heading font across the site | Content fragments must not declare `font-weight` on headings the master rule owns | `theme-and-design` |
 | Reserved object field names | `status` is taken — use `<entity>Status`. Inside an initializer this rolls back the entire site | `manage-objects` |
 
-The canonical model is **site initializer first**: the `siteInitializer` CET tree is the single source of truth, and the site is created by triggering the initializer rather than by calling the live page API. After the initial build, iterate by editing the source tree and applying each change by the cheapest reliable path — see "Iterating on the Site" below and the spine in `rules/site-initializer-format.md`.
+The canonical model is **site initializer first**: the `siteInitializer` CET tree is the single source of truth, and the site is created by triggering the initializer rather than by calling the live page API. After the initial build, iterate by editing the source tree and applying each change by the cheapest reliable path — see "Iterating on the Site" below and the change table in `skills/deploy-and-verify/SKILL.md` → "Site Initializer Changes".
 
 ### Phase 1: Prerequisites
 
