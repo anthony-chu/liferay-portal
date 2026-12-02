@@ -72,7 +72,7 @@ function _get_expiration_date {
 function _is_valid_license {
 	local license_file=${1}
 
-	if [ ! -f ${license_file} ]
+	if [[ ! -f ${license_file} ]]
 	then
 		return 1
 	fi

@@ -274,11 +274,11 @@ Closure<Boolean> isLaminarReady = {
 			it << JsonOutput.toJson([email: evalEnvironment.LAMINAR_USER_EMAIL, name: "Test"])
 		}
 
-		String response = connection.inputStream.text
+		String json = connection.inputStream.text
 
 		JsonSlurper jsonSlurper = new JsonSlurper()
 
-		Map signIn = (Map)jsonSlurper.parseText(response)
+		Map signIn = (Map)jsonSlurper.parseText(json)
 
 		String token = signIn.token
 

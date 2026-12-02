@@ -33,7 +33,7 @@ function docker_compose {
 		then
 			if [[ ! -f "${dir}/${override}" ]]
 			then
-				_die "No compose override file found at \"${override}\"."
+				_die "No compose override file was found at \"${override}\""
 			fi
 
 			compose_files+=(--file "${dir}/${override}")
