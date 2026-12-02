@@ -44,6 +44,27 @@ export function runMetricsEvaluator({
 	};
 }
 
+export function scoreResult<R>(
+	check: (result: R) => boolean | Promise<boolean>
+) {
+	return async (output: AgentOutput<R>) => {
+		if (!output.result) {
+			console.error('The agent reported no result.');
+
+			return 0.0;
+		}
+
+		try {
+			return (await check(output.result)) ? 1.0 : 0.0;
+		}
+		catch (error) {
+			console.error(error);
+
+			return 0.0;
+		}
+	};
+}
+
 export function skillsInvokedEvaluator(
 	output: AgentOutput<unknown>,
 	target?: SkillsTarget

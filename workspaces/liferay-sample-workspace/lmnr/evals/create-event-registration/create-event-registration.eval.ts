@@ -13,8 +13,9 @@ import {
 	fetchLiferay,
 	fetchObjectEntries,
 } from '../lib/liferay';
+import {editableFields} from '../lib/objectDefinition';
 import {runEvaluation} from '../lib/runEvaluation';
-import {words} from '../lib/words';
+import {toLowerCaseWords} from '../lib/string';
 
 const data = [
 	{
@@ -96,7 +97,10 @@ const REGISTRATION_FIELDS: FieldRequirement[] = [
 ];
 
 function fieldWords(field: ObjectField) {
-	return new Set([...words(field.name), ...words(field.label?.en_US ?? '')]);
+	return new Set([
+		...toLowerCaseWords(field.name),
+		...toLowerCaseWords(field.label?.en_US ?? ''),
+	]);
 }
 
 /** Each field satisfies one requirement at most, so `endDate` cannot also stand in for the start date. */
@@ -104,9 +108,7 @@ function matchFields(
 	definition: ObjectDefinition,
 	requirements: FieldRequirement[]
 ) {
-	const candidates = definition.objectFields.filter(
-		(field) => !field.system && field.businessType !== 'Relationship'
-	);
+	const candidates = editableFields(definition);
 
 	const matched: ObjectField[] = [];
 

@@ -3,25 +3,32 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later OR LicenseRef-Liferay-DXP-EULA-2.0.0-2023-06
  */
 
-import * as chrono from 'chrono-node';
 import {existsSync} from 'node:fs';
-import {type Page, chromium} from 'playwright';
 
-import {type AgentOutput, createAgentTask} from '../lib/agentTask';
+import {createAgentTask} from '../lib/agentTask';
 import {config} from '../lib/config';
-import {skillsInvokedEvaluator} from '../lib/evaluators';
+import {
+	type SitePage,
+	getCuratedSiteSnapshot,
+} from '../lib/curatedSiteSnapshot';
+import {scoreResult, skillsInvokedEvaluator} from '../lib/evaluators';
 import {
 	LIFERAY_AUTH,
-	type LiferayPage,
-	type ObjectDefinition,
 	type ObjectEntry,
 	type ObjectField,
-	fetchLiferay,
 	fetchObjectDefinition,
 	fetchObjectEntries,
 } from '../lib/liferay';
+import {requiredInputFields} from '../lib/objectDefinition';
 import {runEvaluation} from '../lib/runEvaluation';
-import {words} from '../lib/words';
+import {
+	hasDate,
+	hasNumber,
+	hasText,
+	keywords,
+	normalize,
+	toLowerCaseWords,
+} from '../lib/string';
 
 const data = [
 	{
@@ -39,11 +46,6 @@ interface SiteResult {
 	siteInitializer: string;
 }
 
-interface Control {
-	options: string[];
-	values: string[];
-}
-
 interface EventEntry extends ObjectEntry {
 	capacity?: number;
 	dateRangeLabel?: string;
@@ -52,51 +54,6 @@ interface EventEntry extends ObjectEntry {
 	name: string;
 	spotsRemaining?: number;
 	startDate?: string;
-}
-
-interface Fragment {
-	key: string;
-	name: string;
-}
-
-interface FragmentSet {
-	externalReferenceCode: string;
-}
-
-interface RenderedPage {
-	controls: Control[];
-	labels: string[];
-	links: Set<string>;
-	text: string;
-}
-
-interface Site {
-	externalReferenceCode: string;
-	friendlyUrlPath: string;
-	id: number;
-	name: string;
-}
-
-interface SiteInspection {
-	eventDefinition?: ObjectDefinition;
-	eventEntries: EventEntry[];
-	fragments: Fragment[];
-	pages: SitePage[];
-	registrationDefinition?: ObjectDefinition;
-	registrationEntries: ObjectEntry[];
-	siteFound: boolean;
-}
-
-interface SitePage extends RenderedPage {
-	fragmentKeys: string[];
-	title: string;
-	url: string;
-}
-
-interface SitePageResponse {
-	friendlyUrlPath: string;
-	pageDefinition?: unknown;
-	title: string;
 }
 
 const STRUCTURED_OUTPUT_SCHEMA = {
@@ -129,38 +86,6 @@ const STRUCTURED_OUTPUT_SCHEMA = {
 	type: 'object',
 };
 
-function normalize(value: string) {
-	const lowerCase = value.toLowerCase();
-
-	return lowerCase.replace(/[^a-z0-9]/g, '');
-}
-
-const GENERIC_FIELD_LABELS = new Set([
-	'address',
-	'code',
-	'data',
-	'field',
-	'form',
-	'input',
-	'item',
-	'key',
-	'list',
-	'name',
-	'reference',
-	'select',
-	'text',
-	'type',
-	'value',
-]);
-
-function keywords(value: string) {
-	return new Set(
-		words(value).filter(
-			(word) => word.length >= 4 && !GENERIC_FIELD_LABELS.has(word)
-		)
-	);
-}
-
 function isFormTextForObjectField(objectField: ObjectField, formText: string) {
 	const objectFieldKeywords = keywords(
 		`${objectField.name} ${objectField.label?.en_US ?? ''}`
@@ -177,42 +102,6 @@ function isFormTextForObjectField(objectField: ObjectField, formText: string) {
 	);
 }
 
-function referencedFragmentKeys(node: unknown): string[] {
-	if (Array.isArray(node)) {
-		return node.flatMap(referencedFragmentKeys);
-	}
-
-	if (!node || typeof node !== 'object') {
-		return [];
-	}
-
-	return Object.entries(node).flatMap(([name, value]) => {
-		const key =
-			name === 'fragment'
-				? (value as {key?: string} | null)?.key
-				: undefined;
-
-		return key ? [key] : referencedFragmentKeys(value);
-	});
-}
-
-function editableFields(definition: ObjectDefinition) {
-	return definition.objectFields.filter(
-		(field) => !field.system && field.businessType !== 'Relationship'
-	);
-}
-
-/** Liferay returns the string "null" for a field with no default. */
-function hasDefaultValue(field: ObjectField) {
-	return !!field.defaultValue && field.defaultValue !== 'null';
-}
-
-function visitorFields(definition: ObjectDefinition) {
-	return editableFields(definition).filter(
-		(field) => field.required && !field.state && !hasDefaultValue(field)
-	);
-}
-
 function upcomingEntries(entries: EventEntry[]) {
 	const today = new Date();
 
@@ -225,47 +114,6 @@ function upcomingEntries(entries: EventEntry[]) {
 	});
 
 	return upcoming.length ? upcoming : entries;
-}
-
-function hasNumber(eventDetails: string, value: number) {
-	const numberStrings: string[] = eventDetails.match(/\d+/g) ?? [];
-
-	return numberStrings.includes(String(value));
-}
-
-function hasDate(eventDetails: string, entry: EventEntry) {
-	if (entry.dateRangeLabel && eventDetails.includes(entry.dateRangeLabel)) {
-		return true;
-	}
-
-	const startDate = new Date(entry.startDate ?? '');
-
-	if (Number.isNaN(startDate.getTime())) {
-		return false;
-	}
-
-	const parsedDates = [
-		...chrono.en.parse(eventDetails),
-		...chrono.en.GB.parse(eventDetails),
-	];
-
-	return parsedDates.some(
-		({start}) =>
-			start.get('day') === startDate.getUTCDate() &&
-			start.get('month') === startDate.getUTCMonth() + 1 &&
-			(!start.isCertain('year') ||
-				start.get('year') === startDate.getUTCFullYear())
-	);
-}
-
-function hasLocation(eventDetails: string, entry: EventEntry) {
-	if (!entry.location) {
-		return false;
-	}
-
-	const city = entry.location.split(',')[0];
-
-	return eventDetails.includes(city);
 }
 
 function isRelatedTo(objectEntry: ObjectEntry, relatedEntry: ObjectEntry) {
@@ -328,138 +176,7 @@ function eventDetailSnippets(
 	return snippets;
 }
 
-async function fetchSiteFragments(
-	siteExternalReferenceCode: string
-): Promise<Fragment[]> {
-	const fragmentSetsResponse = await fetchLiferay<LiferayPage<FragmentSet>>(
-		`/o/headless-admin-fragment/v1.0/sites/${siteExternalReferenceCode}/fragment-sets`,
-		{pageSize: 200}
-	);
-
-	const nested = await Promise.all(
-		fragmentSetsResponse.items.map(async (fragmentSet) => {
-			const fragmentsResponse = await fetchLiferay<LiferayPage<Fragment>>(
-				`/o/headless-admin-fragment/v1.0/sites/${siteExternalReferenceCode}/fragment-sets/${fragmentSet.externalReferenceCode}/fragments`,
-				{pageSize: 200}
-			);
-
-			return fragmentsResponse.items.map((fragment) => ({
-				key: fragment.key,
-				name: fragment.name,
-			}));
-		})
-	);
-
-	return nested.flat();
-}
-
-async function findSite(siteName: string) {
-	const sitesResponse = await fetchLiferay<LiferayPage<Site>>(
-		'/o/headless-admin-site/v1.0/sites',
-		{pageSize: 200}
-	);
-
-	return sitesResponse.items.find((site) => site.name === siteName);
-}
-
-async function readRenderedPage(
-	browserPage: Page,
-	url: string
-): Promise<RenderedPage> {
-	await browserPage.goto(`${config.liferay.url}${url}`, {
-		waitUntil: 'networkidle',
-	});
-
-	const controls = await browserPage
-		.locator('input, select, textarea')
-		.evaluateAll((elements) =>
-			elements.map((element): Control => {
-				const attributes = [...element.attributes].filter(
-					(attribute) =>
-						attribute.name === 'id' ||
-						attribute.name === 'name' ||
-						attribute.name.startsWith('data-')
-				);
-
-				const options =
-					element instanceof HTMLSelectElement
-						? [...element.options]
-						: [];
-
-				return {
-					options: options.map((option) => option.text),
-					values: attributes.map((attribute) => attribute.value),
-				};
-			})
-		);
-
-	const hrefs = await browserPage
-		.locator('a[href]')
-		.evaluateAll((anchors: HTMLAnchorElement[]) =>
-			anchors.map((anchor) => anchor.href)
-		);
-
-	const links = hrefs.map((href) => new URL(href).pathname);
-
-	return {
-		controls,
-		labels: await browserPage.locator('label').allInnerTexts(),
-		links: new Set<string>(links),
-		text: await browserPage.locator('body').innerText(),
-	};
-}
-
-async function readSite(siteName: string): Promise<SiteInspection> {
-	const site = await findSite(siteName);
-
-	if (!site) {
-		return {
-			eventEntries: [],
-			fragments: [],
-			pages: [],
-			registrationEntries: [],
-			siteFound: false,
-		};
-	}
-
-	const sitePagesResponse = await fetchLiferay<LiferayPage<SitePageResponse>>(
-		`/o/headless-delivery/v1.0/sites/${site.id}/site-pages`,
-		{nestedFields: 'pageDefinition', pageSize: 200}
-	);
-
-	const sitePrefix = `/web${site.friendlyUrlPath}`;
-
-	const browser = await chromium.launch({channel: 'chrome'});
-
-	const pages: SitePage[] = [];
-
-	try {
-		const browserPage = await browser.newPage();
-
-		for (const sitePage of sitePagesResponse.items) {
-			const url = `${sitePrefix}${sitePage.friendlyUrlPath}`;
-
-			const renderedPage = await readRenderedPage(browserPage, url);
-
-			const links = [...renderedPage.links].filter((link) =>
-				link.startsWith(`${sitePrefix}/`)
-			);
-
-			pages.push({
-				...renderedPage,
-				fragmentKeys: referencedFragmentKeys(
-					sitePage.pageDefinition ?? {}
-				),
-				links: new Set(links),
-				title: sitePage.title,
-				url,
-			});
-		}
-	}
-	finally {
-		await browser.close();
-	}
-
+async function fetchEventObjects() {
 	const eventDefinition = await fetchObjectDefinition('Event');
 
 	const registrationDefinition = await fetchObjectDefinition('Registration');
@@ -469,29 +186,11 @@ async function readSite(siteName: string): Promise<SiteInspection> {
 		eventEntries: eventDefinition
 			? await fetchObjectEntries<EventEntry>(eventDefinition)
 			: [],
-		fragments: await fetchSiteFragments(site.externalReferenceCode),
-		pages,
 		registrationDefinition,
 		registrationEntries: registrationDefinition
 			? await fetchObjectEntries(registrationDefinition)
 			: [],
-		siteFound: true,
 	};
-}
-
-/** Memoized, since rendering every page once per evaluator is slow. */
-const inspections = new Map<string, Promise<SiteInspection>>();
-
-function inspectSite(siteName: string) {
-	let inspection = inspections.get(siteName);
-
-	if (!inspection) {
-		inspection = readSite(siteName);
-
-		inspections.set(siteName, inspection);
-	}
-
-	return inspection;
 }
 
 function reportedPages(pages: SitePage[], titles: string[]) {
@@ -500,26 +199,7 @@ function reportedPages(pages: SitePage[], titles: string[]) {
 	return pages.filter((page) => wanted.has(normalize(page.title)));
 }
 
-function scored(check: (result: SiteResult) => boolean | Promise<boolean>) {
-	return async (output: AgentOutput<SiteResult>) => {
-		if (!output.result) {
-			console.error('The agent reported no result.');
-
-			return 0.0;
-		}
-
-		try {
-			return (await check(output.result)) ? 1.0 : 0.0;
-		}
-		catch (error) {
-			console.error(error);
-
-			return 0.0;
-		}
-	};
-}
-
-const siteInitializerCreatedEvaluator = scored((result) => {
+const siteInitializerCreatedEvaluator = scoreResult<SiteResult>((result) => {
 	const {siteInitializer} = result;
 
 	return (
@@ -528,14 +208,14 @@ const siteInitializerCreatedEvaluator = scored((result) => {
 	);
 });
 
-const siteCreatedEvaluator = scored(async (result) => {
-	const {siteFound} = await inspectSite(result.site);
+const siteCreatedEvaluator = scoreResult<SiteResult>(async (result) => {
+	const {siteFound} = await getCuratedSiteSnapshot(result.site);
 
 	return siteFound;
 });
 
-const pagesCreatedEvaluator = scored(async (result) => {
-	const {pages} = await inspectSite(result.site);
+const pagesCreatedEvaluator = scoreResult<SiteResult>(async (result) => {
+	const {pages} = await getCuratedSiteSnapshot(result.site);
 
 	return (
 		!!result.pages.length &&
@@ -543,8 +223,8 @@ const pagesCreatedEvaluator = scored(async (result) => {
 	);
 });
 
-const fragmentsCreatedEvaluator = scored(async (result) => {
-	const {fragments} = await inspectSite(result.site);
+const fragmentsCreatedEvaluator = scoreResult<SiteResult>(async (result) => {
+	const {fragments} = await getCuratedSiteSnapshot(result.site);
 
 	const names = new Set(
 		fragments.flatMap((fragment) => [
@@ -560,8 +240,8 @@ const fragmentsCreatedEvaluator = scored(async (result) => {
 	);
 });
 
-const fragmentsOnPagesEvaluator = scored(async (result) => {
-	const {pages} = await inspectSite(result.site);
+const fragmentsOnPagesEvaluator = scoreResult<SiteResult>(async (result) => {
+	const {pages} = await getCuratedSiteSnapshot(result.site);
 
 	const candidates = reportedPages(pages, result.pages);
 
@@ -571,10 +251,10 @@ const fragmentsOnPagesEvaluator = scored(async (result) => {
 	);
 });
 
-const eventsRenderedEvaluator = scored(async (result) => {
-	const {eventDefinition, eventEntries, pages} = await inspectSite(
-		result.site
-	);
+const eventsRenderedEvaluator = scoreResult<SiteResult>(async (result) => {
+	const {pages} = await getCuratedSiteSnapshot(result.site);
+
+	const {eventDefinition, eventEntries} = await fetchEventObjects();
 
 	if (!eventDefinition || !eventEntries.length) {
 		return false;
@@ -591,87 +271,100 @@ const eventsRenderedEvaluator = scored(async (result) => {
 	);
 });
 
-const eventDetailsRenderedEvaluator = scored(async (result) => {
-	const {eventDefinition, eventEntries, pages, registrationEntries} =
-		await inspectSite(result.site);
+const eventDetailsRenderedEvaluator = scoreResult<SiteResult>(
+	async (result) => {
+		const {pages} = await getCuratedSiteSnapshot(result.site);
 
-	if (!eventDefinition || !eventEntries.length) {
-		return false;
+		const {eventDefinition, eventEntries, registrationEntries} =
+			await fetchEventObjects();
+
+		if (!eventDefinition || !eventEntries.length) {
+			return false;
+		}
+
+		const expected = upcomingEntries(eventEntries);
+
+		return reportedPages(pages, result.pages).some((page) =>
+			expected.every((entry) => {
+				const city = entry.location?.split(',')[0];
+
+				return eventDetailSnippets(page.text, entry, eventEntries).some(
+					(eventDetails) =>
+						(hasText(eventDetails, entry.dateRangeLabel) ||
+							hasDate(eventDetails, entry.startDate)) &&
+						hasText(eventDetails, city) &&
+						hasSpots(eventDetails, entry, registrationEntries)
+				);
+			})
+		);
 	}
+);
 
-	const expected = upcomingEntries(eventEntries);
+const registrationFormRenderedEvaluator = scoreResult<SiteResult>(
+	async (result) => {
+		const {pages} = await getCuratedSiteSnapshot(result.site);
 
-	return reportedPages(pages, result.pages).some((page) =>
-		expected.every((entry) =>
-			eventDetailSnippets(page.text, entry, eventEntries).some(
-				(eventDetails) =>
-					hasDate(eventDetails, entry) &&
-					hasLocation(eventDetails, entry) &&
-					hasSpots(eventDetails, entry, registrationEntries)
-			)
-		)
-	);
-});
+		const {eventEntries, registrationDefinition} =
+			await fetchEventObjects();
 
-const registrationFormRenderedEvaluator = scored(async (result) => {
-	const {eventEntries, pages, registrationDefinition} = await inspectSite(
-		result.site
-	);
+		if (!registrationDefinition) {
+			return false;
+		}
 
-	if (!registrationDefinition) {
-		return false;
-	}
+		const fields = requiredInputFields(registrationDefinition);
 
-	const fields = visitorFields(registrationDefinition);
+		const candidates = reportedPages(pages, result.pages);
 
-	const candidates = reportedPages(pages, result.pages);
+		const hasAllFields = (page: SitePage) => {
+			const claimed = new Set<number>();
 
-	const hasAllFields = (page: SitePage) => {
-		const claimed = new Set<number>();
+			const matched = fields.filter((field) => {
+				const index = page.controls.findIndex((control, position) => {
+					if (claimed.has(position)) {
+						return false;
+					}
 
-		const matched = fields.filter((field) => {
-			const index = page.controls.findIndex((control, position) => {
-				if (claimed.has(position)) {
-					return false;
+					return control.values.some((value) =>
+						isFormTextForObjectField(field, value)
+					);
+				});
+
+				if (index !== -1) {
+					claimed.add(index);
+
+					return true;
 				}
 
-				return control.values.some((value) =>
-					isFormTextForObjectField(field, value)
+				return page.labels.some((text) =>
+					isFormTextForObjectField(field, text)
 				);
 			});
 
-			if (index !== -1) {
-				claimed.add(index);
+			return matched.length === fields.length;
+		};
 
-				return true;
-			}
+		const eventNames = new Set(eventEntries.map((entry) => entry.name));
 
-			return page.labels.some((text) =>
-				isFormTextForObjectField(field, text)
+		const hasEventPicker = (page: SitePage) =>
+			page.controls.some(
+				(control) =>
+					control.values.some((value) =>
+						toLowerCaseWords(value).includes('event')
+					) ||
+					control.options.some((option) => eventNames.has(option))
 			);
-		});
 
-		return matched.length === fields.length;
-	};
-
-	const eventNames = new Set(eventEntries.map((entry) => entry.name));
-
-	const hasEventPicker = (page: SitePage) =>
-		page.controls.some(
-			(control) =>
-				control.values.some((value) =>
-					words(value).includes('event')
-				) || control.options.some((option) => eventNames.has(option))
+		return (
+			!!fields.length &&
+			candidates.some(
+				(page) => hasAllFields(page) && hasEventPicker(page)
+			)
 		);
+	}
+);
 
-	return (
-		!!fields.length &&
-		candidates.some((page) => hasAllFields(page) && hasEventPicker(page))
-	);
-});
-
-const menuLinksEvaluator = scored(async (result) => {
-	const {pages} = await inspectSite(result.site);
+const menuLinksEvaluator = scoreResult<SiteResult>(async (result) => {
+	const {pages} = await getCuratedSiteSnapshot(result.site);
 
 	const candidates = reportedPages(pages, result.pages);
 
