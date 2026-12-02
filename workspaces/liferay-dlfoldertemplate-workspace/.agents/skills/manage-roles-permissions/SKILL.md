@@ -23,7 +23,7 @@ None for roles and grants. The object collaborators API (sharing an entry with o
 
 ## Workflow
 
-> **Ship roles and grants in the site initializer tree.** Roles go in `roles.json`, permission grants in `resource-permissions.json`, users and accounts in `user-accounts.json` and `accounts.json` (see `rules/site-initializer-format.md`). The REST calls below show each payload's shape and serve single changes to a running instance. See `liferay-rules.md` → "Deliver Through Client Extensions".
+> **Ship roles and grants in the site initializer tree.** Roles go in `roles.json`, permission grants in `resource-permissions.json`, users and accounts in `user-accounts.json` and `accounts.json` (see `rules/site-initializer-root-files.md`). The REST calls below show each payload's shape and serve single changes to a running instance. See `liferay-rules.md` → "Deliver Through Client Extensions".
 
 ### Create a Role
 
@@ -77,7 +77,7 @@ curl \
 
 Object level permissions control which roles can create, view, update, or delete entries for that object definition.
 
-> **There is no `/permissions` endpoint for an object definition.** `object-admin` declares none (from source), so `PUT /o/object-admin/v1.0/object-definitions/<id>/permissions` cannot work. The definition DTO's `permissions` property sets permissions on the definition itself, not on its entries. Grant object level permissions in the initializer tree with `resource-permissions.json` (the next section and `rules/site-initializer-format.md`), or in Control Panel → Objects → [Object] → Permissions.
+> **There is no `/permissions` endpoint for an object definition.** `object-admin` declares none (from source), so `PUT /o/object-admin/v1.0/object-definitions/<id>/permissions` cannot work. The definition DTO's `permissions` property sets permissions on the definition itself, not on its entries. Grant object level permissions in the initializer tree with `resource-permissions.json` (the next section and `rules/site-initializer-root-files.md`), or in Control Panel → Objects → [Object] → Permissions.
 
 > **A grant on the role itself works over `headless-admin-user` instead:** `PATCH /o/headless-admin-user/v1.0/roles/{roleId}` with only `{"rolePermissions": [{"actionIds": ["ADD_OBJECT_ENTRY"], "primaryKey": "<companyId>", "resourceName": "com.liferay.object#<definitionId>", "scope": 1}]}`. `RoleResourceImpl.patchRole` calls `ResourcePermissionService.addResourcePermission` for each listed action, so it **only adds**: other grants stay, and the role's name, titles, and description are kept (omitted fields fall back to the stored ones). Entries with `scope` `4` (individual) are skipped. Read the role first, `GET /roles/{roleId}`, whose `rolePermissions` lists every grant the role holds (`resourceName`, `scope`, `actionIds`), to compare before writing; on the Guest role that is tens of thousands of rows. It cannot revoke: there is no remove path in this method. Verified on 2026.Q2: Guest got `ADD_OBJECT_ENTRY` at the company level on a new object, and an anonymous `GET /o/c/<plural>` still answered `totalCount: 0`.
 
@@ -95,7 +95,7 @@ Common `actionIds` for object definitions:
 
 An object registers **two** resource names and the action decides which to grant on — `ADD_OBJECT_ENTRY` is **not** on the `[$OBJECT_DEFINITION_CLASS_NAME:…$]` resource, and granting it there silently does nothing. `rules/guest-access.md` has the table and the `guest-unsupported` set; it is always loaded, so read it there rather than guessing here.
 
-For an anonymous registration, enquiry, or application form, grant creation on the private object and viewing only on the public one. In the initializer tree (`resource-permissions.json`, see `rules/site-initializer-format.md` for the `scope` integers):
+For an anonymous registration, enquiry, or application form, grant creation on the private object and viewing only on the public one. In the initializer tree (`resource-permissions.json`, see `rules/site-initializer-root-files.md` for the `scope` integers):
 
 ```json
 [

@@ -30,7 +30,7 @@ A flag missing from both files takes the default declared in `rules/feature-flag
 
 When Tomcat is running and the user is signed in as `test@liferay.com`, also fetch the UI source of truth at `http://localhost:${PORT}/group/control_panel/manage?p_p_id=com_liferay_configuration_admin_web_portlet_InstanceSettingsPortlet&_com_liferay_configuration_admin_web_portlet_InstanceSettingsPortlet_factoryPid=com.liferay.portal.feature.flag.internal.configuration.FeatureFlagsConfiguration` for confirmation.
 
-For Docker workspaces, see "Enabling a Flag" below — flag state is read from `liferay.env` (prebuilt image) or `configs/docker/portal-ext.properties` (custom image) instead.
+For Docker workspaces, see "Enabling a Flag" below — flag state is read from `configs/<env>/portal-ext.properties` baked into an image the workspace builds, or from `liferay.env` for a prebuilt image.
 
 ### Report the Gap
 
@@ -87,11 +87,11 @@ Do NOT use `blade gw initBundle` — it deletes and reinitializes the entire bun
 
 ### Docker (Prebuilt Image)
 
-For workspaces using a prebuilt `liferay/dxp` image, flags are set as environment variables in `liferay.env` — not in `portal-ext.properties`. Liferay converts these env vars to portal properties at startup. Add the encoded variable to `liferay.env` and restart the container (`docker compose down && docker compose up`).
+For workspaces using a prebuilt `liferay/dxp` image, flags are set as environment variables in `liferay.env` — not in `portal-ext.properties`. Liferay converts these env vars to portal properties at startup. Add the encoded variable to `liferay.env`, which applies only when the compose file declares it as an `env_file`, then `docker compose stop liferay`, then `docker compose up --detach liferay`. Never `docker compose down`: it can wipe the database (`skills/deploy-and-verify/SKILL.md` → "Starting and Stopping the Liferay Server").
 
-### Docker (Custom Image)
+### Docker (Image Built by the Workspace)
 
-If the compose file uses `build:`, add the flag to `configs/docker/portal-ext.properties` or `configs/common/portal-ext.properties`, then rebuild the image to apply changes.
+If the compose file runs an image the workspace builds (`image: liferay:local`, which `scripts/bootstrap/build.sh` tags, or `build:`), add the flag to `configs/<env>/portal-ext.properties`, where `<env>` is the compose file's `LIFERAY_WORKSPACE_ENVIRONMENT` (`local` in this workspace). Rebuild with `scripts/bootstrap/build.sh`, then `docker compose stop liferay`, then `docker compose up --detach liferay` (`skills/deploy-and-verify/SKILL.md` → "Environment Specifics"). `liferay.env` has no effect on such an image unless the compose file declares it.
 
 ## Env Var Encoding (Docker Prebuilt Image)
 

@@ -7,7 +7,7 @@ name: manage-pages
 
 # Manage Pages
 
-Create and wire site pages, navigation menus, and page templates. The reliable path is to **author pages in the site initializer** (the `layouts` directory) and provision the site from it; live page creation through the Headless Admin Site API is kept only as a fallback. See `rules/site-initializer-format.md` for the source of truth and reprovision model.
+Create and wire site pages, navigation menus, and page templates. The reliable path is to **author pages in the site initializer** (the `layouts` directory) and provision the site from it; live page creation through the Headless Admin Site API is kept only as a fallback. See `rules/site-initializer-runs.md` for the source of truth and reprovision model.
 
 ## When to Invoke
 
@@ -35,7 +35,7 @@ Pages live in the initializer tree and come into being when the initializer is t
 
 #### Write `page.json`
 
-Create `site-initializer/layouts/<NN-page-name>/page.json`. The `NN` prefix controls creation order. Set the type, name, friendly URL, and any per role permissions (see the `page.json` format in `rules/site-initializer-format.md`):
+Create `site-initializer/layouts/<NN-page-name>/page.json`. The `NN` prefix controls creation order. Set the type, name, friendly URL, and any per role permissions (see the `page.json` format in `rules/site-initializer-pages.md`):
 
 ```json
 {
@@ -78,11 +78,11 @@ The `key` is the fragment's directory name under the collection's `fragments` fo
 
 #### Navigation and SEO
 
-Set sitewide navigation and theme in `site-initializer/layout-set/public/metadata.json`. Per page SEO metadata lives alongside the page in `page.json`.
+Set the site's navigation menus in `site-initializer/site-navigation-menus.json` and its theme in `site-initializer/layout-set/public/metadata.json`, which reads only `themeName` and `settings` and has no key for a menu. Per page SEO metadata lives alongside the page in `page.json`.
 
 #### Provision
 
-Trigger (or, for changes to the `layouts` directory on an existing site, reprovision) the site — delete and recreate it from the initializer. See `rules/site-initializer-format.md` for the commands. Because the source tree is current and object data is scoped at the company level, runtime entries survive the reprovision.
+Deploy the initializer to create the site. For changes to the `layouts` directory on an existing site, edit the tree and deploy it again with a clean build: that run updates the existing pages in place (verified on 2026.Q3.8). Delete and recreate the site only to remove a page. See `skills/deploy-and-verify/SKILL.md` → "Site Initializer Changes" for the commands. Because the source tree is current and object data is scoped at the company level, runtime entries survive the reprovision.
 
 ### Display Object Data on a Page
 
@@ -118,42 +118,58 @@ Compose it in `page-definition.json` (see the `Collection` / `CollectionItem` el
 
 1. **`CollectionItem` element** — nest one inside the Collection; its child `pageElements` are the per entry template (typically a custom card fragment from `scaffold-fragment`).
 
-1. **Map fragment fields to object fields** — on each editable fragment field, point the mapping at the object field and source it from the current collection item:
+1. **Map fragment fields to object fields** — on each editable fragment field, point the mapping at the object field and source it from the current collection item. **`fragmentFields` nests inside `definition`, as a sibling of `fragment`/`fragmentConfig` — never as a sibling of `definition` itself** (see "`fragmentFields` Nests Inside `definition`, Never Beside It" below):
 
 	```json
-	"fragmentFields": [
-		{
-			"id": "<editable-id>",
-			"value": {
-				"text": {
-					"mapping": {
-						"fieldKey": "ObjectField_<field>",
-						"itemReference": {"contextSource": "CollectionItem"}
+	{
+		"definition": {
+			"fragment": {"key": "<fragment-name>", "siteKey": "[$GROUP_KEY$]"},
+			"fragmentFields": [
+				{
+					"id": "<editable-id>",
+					"value": {
+						"text": {
+							"mapping": {
+								"fieldKey": "ObjectField_<field>",
+								"itemReference": {"contextSource": "CollectionItem"}
+							}
+						}
 					}
 				}
-			}
-		}
-	]
+			]
+		},
+		"type": "Fragment"
+	}
 	```
 
 #### Setting Literal Text (Not Mapped)
 
-The same `fragmentFields` array also sets a fixed value, using `value_i18n` where a mapped field would use `mapping`. Use it whenever one section fragment appears on several pages — without it every instance renders the fragment's default text, so a shared heading silently reads "Upcoming Events" on the register page:
+The same `fragmentFields` array also sets a fixed value, using `value_i18n` where a mapped field would use `mapping`. Use it whenever one section fragment appears on several pages — without it every instance renders the fragment's default text, so a shared heading silently reads "Upcoming Events" on the register page. As above, it nests inside `definition`:
 
 ```json
-"fragmentFields": [
-	{
-		"id": "<editable-id>",
-		"value": {
-			"fragmentLink": {},
-			"text": {
-				"value_i18n": {
-					"en_US": "<literal text>"
+{
+	"definition": {
+		"fragment": {
+			"key": "<fragment-name>",
+			"siteKey": "[$GROUP_KEY$]"
+		},
+		"fragmentFields": [
+			{
+				"id": "<editable-id>",
+				"value": {
+					"fragmentLink": {
+					},
+					"text": {
+						"value_i18n": {
+							"en_US": "<literal text>"
+						}
+					}
 				}
 			}
-		}
-	}
-]
+		]
+	},
+	"type": "Fragment"
+}
 ```
 
 ##### A Literal Override Replaces the Editable's Inner Markup
@@ -177,7 +193,7 @@ It also means the page has no `<h2>` where the author intended one. Make the hea
 
 #### Per Instance Configuration — `fragmentConfig`
 
-`fragmentFields` sets *editable regions*. A sibling key, `fragmentConfig`, sets the fragment's **`configuration.json` values** for that one placement, and it is what lets a single fragment serve several pages with different behavior instead of forking it:
+`fragmentFields` sets *editable regions*. A sibling key **inside `definition`**, `fragmentConfig`, sets the fragment's **`configuration.json` values** for that one placement, and it is what lets a single fragment serve several pages with different behavior instead of forking it:
 
 ```json
 {
@@ -197,7 +213,35 @@ It also means the page has no `<h2>` where the author intended one. Make the hea
 }
 ```
 
-`fragmentConfig` and `fragmentFields` are independent — use either, both, or neither on a placement.
+`fragmentConfig` and `fragmentFields` are independent — use either, both, or neither on a placement. Both sit **inside `definition`**, alongside `fragment` — see the next section for why that placement is not optional.
+
+##### `fragmentFields` Nests Inside `definition`, Never Beside It
+
+The site initializer's layout importer deserializes each page element against `com.liferay.headless.delivery.dto.v1_0.PageElement` (not the newer `headless-admin-site` DTO of the same name, which has a different, incompatible shape — the two are easy to conflate). That class recognizes exactly five properties at the element's top level: `type`, `definition`, `pageElements`, `id`, `xClassName`. `definition` is the only one of those typed as a free form, unvalidated `object`, which is why `fragment`, `fragmentConfig`, and `fragmentFields` all have to live **inside** it.
+
+Writing `"fragmentFields"` as a **sibling of `"definition"`** — `{"definition": {...}, "fragmentFields": [...], "type": "Fragment"}` — throws Jackson's `UnrecognizedPropertyException` on import. Inside a site initializer, that exception is an `InitializationException` that **rolls back the entire site creation transaction**, the same silent-rollback failure mode as an invalid fragment `configuration.json` (`scaffold-fragment` → "Configuration Field Types"). The OSGi bundle still reaches `STARTED` and Gradle still reports `BUILD SUCCESSFUL`, so the only symptom is that the site was never created or updated — read `rules/site-initializer-runs.md` → "A failed initialization rolls the site back". Verified live on 2026.Q3.8 by comparing the stack trace's named class against that module's own `GET /o/headless-delivery/v1.0/openapi.json`.
+
+The correct shape, for any `Fragment` element using `fragmentFields` (literal or mapped):
+
+```json
+{
+	"definition": {
+		"fragment": {
+			"key": "<fragment-name>",
+			"siteKey": "[$GROUP_KEY$]"
+		},
+		"fragmentConfig": {
+			"...": "..."
+		},
+		"fragmentFields": [
+			{
+				"...": "..."
+			}
+		]
+	},
+	"type": "Fragment"
+}
+```
 
 Keys are the `name` values from `configuration.json`, and each value must match how that field is declared there — a `checkbox` takes a real JSON boolean, and a `select` whose `validValues` are strings takes the string (so `"3"`, not `3`). Verified in a site initializer `page-definition.json` on 2026.Q2: the same `event-list` fragment rendered `maxItems="3" showCapacity=false layout="grid"` on one page and `200 / true / rows` on another. Whether a numeric `select` also accepts a bare number was not tested — declaring `validValues` as strings and passing strings is the form known to work.
 
@@ -250,7 +294,7 @@ Converting another page builder's layout into a tree (verified on 2026.Q2.7 by i
 - **Visibility by viewport imports and renders.** `"fragmentStyle": {"hidden": true}` hides an element on desktop, and `"fragmentViewports": [{"fragmentViewportStyle": {"hidden": false}, "id": "tablet" | "landscapeMobile" | "portraitMobile"}]` shows it again below 992px, 768px, and 576px. Both land in `/o/layout-common-styles/main.css` as `display: none` / `display: block` rules per media query, and the content stays in the HTML (so `curl` text checks still see it). It works on Sections and Fragments, so the copies of a block that a source layout shows only on desktop or mobile keep their behavior. Keep it off Rows: the `display: block` override would replace the row's flex.
 - **An element's `customCSS` carries what `fragmentStyle` cannot** (verified on 2026.Q2.7, Fragments and Sections, rendered for Guest): write it against `.[$FRAGMENT_CLASS$]`, which the page's style sheet (`/o/layout-common-styles/main.css`, `LayoutStructureCommonStylesCSSServlet`) replaces with the element's own class; the site initializer's `[$…$]` token substitution leaves an unknown token as written (`StringUtil.replaceToStringBundler`). Used for a source builder's color overlay (a `::before` layer: `.[$FRAGMENT_CLASS$] { isolation: isolate; position: relative; } .[$FRAGMENT_CLASS$]::before { background: …; content: ""; inset: 0; opacity: …; position: absolute; z-index: -1; }`, above the section's own background color or image, below its content), a button's own colors (`.[$FRAGMENT_CLASS$] .btn { … }`, which outranks Clay's `.btn-primary`), and the boxes of each element (background, border, radius, padding). A migration that drops these renders light text written for a dark overlay on the bare background.
 - **`fragmentStyle` values that are not tokens are written raw:** `"#00376c"`, `"rgba(178,210,232,0.5)"`, `"maxWidth": "640px"`, and `"marginLeft": "auto"` all reach the style sheet as given. Spacing keys (`paddingTop`, ...) take Clay spacer indexes as strings.
-- **The OOTB Accordion and Tabs take their content through drop zones.** `BASIC_COMPONENT-accordion` is one panel (title editable `accordion-title`, starts expanded) with one drop zone. `BASIC_COMPONENT-tabs` takes `fragmentConfig.numberOfTabs` as a string, titles in `title1`…`titleN` and drop zones `"1"`…`"N"`. Nest `{"definition": {"fragmentDropZoneId": "<n>"}, "pageElements": [...], "type": "FragmentDropZone"}` children on the Fragment element; the content renders for Guest. The Tabs' mobile toggle says "Tab 1" in the HTML until its script writes the active title there, so a placeholder grep must skip `.navbar-toggler`.
+- **The OOTB Accordion and Tabs take their content through drop zones.** `BASIC_COMPONENT-accordion` is one panel (title editable `accordion-title`, starts expanded) with one drop zone. `BASIC_COMPONENT-tabs` takes `fragmentConfig.numberOfTabs` as a string, titles in `title1`…`titleN` and drop zones `"1"`…`"N"`. Nest `{"definition": {"fragmentDropZoneId": "<n>"}, "pageElements": [...], "type": "FragmentDropZone"}` children on the Fragment element, in the zones' order; the content renders for Guest. On the published page each zone takes the child at its position, and `fragmentDropZoneId` is matched only in the editor (verified on 2026.Q3.8). The Tabs' mobile toggle says "Tab 1" in the HTML until its script writes the active title there, so a placeholder grep must skip `.navbar-toggler`.
 - **`BASIC_COMPONENT-image`'s "original size" (`imageSize: "w-0"`) has no CSS rule** in Classic, so a large image renders at its natural width and the fragment's `overflow-hidden` crops it. Use `w-100` and cap the fragment with `fragmentStyle.maxWidth` at the size the source showed.
 - **A text editable's literal value is escaped once:** `"Boards &amp; Commissions"` renders as "Boards & Commissions", never `&amp;amp;`.
 
@@ -380,7 +424,7 @@ Liferay's Redirection (`RedirectEntry` exact entries and regex patterns for each
 - **Redirects are consulted before Liferay resolves any page or entry URL** (`FriendlyURLServlet.getRedirect`, the redirect provider first). An exact entry whose source is a live page's URL hides the page, and a pattern matching a live URL hides every page it matches. Check every source against the site's live URLs before writing it.
 - **There is no headless API and no site initializer handler** for either. Write exact entries from a module through `RedirectEntryLocalService.addRedirectEntry(groupId, destinationURL, null, permanent, sourceURL, serviceContext)`; the source has no leading slash (one is refused) and is normalized (`FriendlyURLNormalizer.normalizeWithEncoding`: lowercased, encoded), so compare in that form.
 - **A source whose first segment is reserved is refused** with a bare `LayoutFriendlyURLException`: the same keyword check as a page URL, so an object's `friendlyURLSeparator` (`venue/<slug>`) cannot be an exact source. A pattern is not checked that way.
-- **Patterns** are the group configuration `com.liferay.redirect.internal.configuration.RedirectPatternConfiguration`, a `String[]` of `"<regex> <destination> <user agent>"` (re2j; the regex is anchored at the start and matched against the URL without its leading slash; `$1` works in the destination; user agent `all`, `bot`, or `human`). A pattern redirect is always a `302`; an exact entry is `301` when permanent. Write them with `RedirectPatternConfigurationProvider.updatePatternStrings(groupId, entries)`; `site-settings.json` cannot carry them (`rules/site-initializer-format.md`).
+- **Patterns** are the group configuration `com.liferay.redirect.internal.configuration.RedirectPatternConfiguration`, a `String[]` of `"<regex> <destination> <user agent>"` (re2j; the regex is anchored at the start and matched against the URL without its leading slash; `$1` works in the destination; user agent `all`, `bot`, or `human`). A pattern redirect is always a `302`; an exact entry is `301` when permanent. Write them with `RedirectPatternConfigurationProvider.updatePatternStrings(groupId, entries)`; `site-settings.json` cannot carry them (`rules/site-initializer-root-files.md`).
 - A destination may be relative to the root (`/l/12345`); the browser resolves it on the host it asked.
 
 A plain JAX-RS application that exposes such writes must return itself from `getSingletons()`. Without it the whiteboard registers the application with no resource methods (`jaxrs:check` lists none), and every request answers `404` "No service was found".
@@ -452,7 +496,7 @@ Two more traps when you PUT the whole page:
 	- **Leave `scope` out of the reference.** A reference carrying one returns `400 IllegalArgumentException` ("…do not belong to the same scope…").
 	- **Validation depends on what the ERC names.** A display page template is rejected with `400` ("…does not point to a master page"), and the page stays unchanged; a page template takes the same code path (from source), though only the DPT case was run. An ERC that names **no** `LayoutPageTemplateEntry` is *accepted*: a typo, a page's ERC, or a utility page's ERC (`LFR-404-ERROR`). The response is `200`, the GET returns that ERC, and the page renders with **no** master. The only trace is a `WARN [LogUtil:34] Optional reference generated for missing LayoutPageTemplateEntry with external reference code <erc>`, logged once per spec. So check the ERC against `GET .../master-pages` before the PUT, and check the rendered page after it — neither the `200` nor the GET proves the master exists.
 	- **Such a dangling reference resolves at render time.** Create a master with that exact ERC later (`POST .../master-pages` with a chosen `externalReferenceCode` returns `200`) and the page picks it up with no new PUT. So a page can reference a master that a later deploy step creates.
-- **Scoping a `globalJS`/`globalCSS` CET to one page** goes in the spec's `settings.globalJSClientExtensions` / `globalCSSClientExtensions`. The shape is `{"clientExtensionConfig": {"loadType": "default", "scriptLocation": "head"}, "externalReferenceCode": "LXC:<cet-key>"}`. A bare `{"externalReferenceCode": "<cet-key>"}` returns `200`, round trips on GET, and loads nothing. Shape taken from a Page Editor write and diffed, and verified on 2026.Q3.2. This live PUT is the way to bind a CET to one page: in the initializer tree the same `settings` keys work on a master only (`rules/site-initializer-format.md`).
+- **Scoping a `globalJS`/`globalCSS` CET to one page** goes in the spec's `settings.globalJSClientExtensions` / `globalCSSClientExtensions`. The shape is `{"clientExtensionConfig": {"loadType": "default", "scriptLocation": "head"}, "externalReferenceCode": "LXC:<cet-key>"}`. A bare `{"externalReferenceCode": "<cet-key>"}` returns `200`, round trips on GET, and loads nothing. Shape taken from a Page Editor write and diffed, and verified on 2026.Q3.2. This live PUT is the way to bind a CET to one page: in the initializer tree the same `settings` keys work on a master only (`rules/site-initializer-design.md`).
 
 ### `headless-admin-site` Schema Gotchas
 

@@ -96,12 +96,12 @@ Skip this block if MCP is not supported in your DXP version.
 
 - **Locate compose file**: search the workspace for `docker-compose.yaml` or `docker-compose.yml` — its location varies by project.
 - **Database**: verify the compose file defines a database service (MySQL). Docker has no embedded database; both the database and Liferay containers must be running.
-- **Configuration**: check whether the compose file uses `image:` (prebuilt) or `build:` (custom image):
-  - `image: liferay/dxp:...` (prebuilt) → configuration is in `liferay.env` (env vars). See `skills/feature-flags/SKILL.md` for the env var encoding.
-  - `build: ...` → configuration is baked into the image via `configs/docker`. Rebuild the image to apply changes.
-- **Initial build**: before the first `docker compose up`, build and output client extensions to the volume mounted directory: `./gradlew deploy`.
+- **Configuration**: check which image the compose file runs for `liferay`:
+  - An image the workspace builds (`image: liferay:local`, which `scripts/bootstrap/build.sh` tags, or `build: ...`) → configuration is baked in from `configs/<env>`, where `<env>` is the compose file's `LIFERAY_WORKSPACE_ENVIRONMENT`. Change it there, rebuild with `scripts/bootstrap/build.sh`, and replace the container (`skills/deploy-and-verify/SKILL.md` → "Environment Specifics").
+  - `image: liferay/dxp:...` (prebuilt) → configuration is in `liferay.env` (env vars), read only when the compose file declares it as an `env_file`. See `skills/feature-flags/SKILL.md` for the env var encoding.
 - **Start**: `docker compose up` (foreground) or `docker compose up --detach` (background). Run from the directory containing the compose file.
 - **Login**: use credentials defined in `liferay.env` (default: `test@liferay.com` / `test`).
+- **Client extensions**: once the container is healthy (see Server Verification), deploy each one in its own directory, the one that holds its `client-extension.yaml`: `blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"`. Do not run `dockerDeploy` on its own: it only stages the zip in `build/docker/client-extensions`, which the container does not mount (`skills/deploy-and-verify/SKILL.md`).
 
 ### Server Verification
 

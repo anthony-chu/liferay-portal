@@ -145,7 +145,7 @@ Without the dispatched event the value sits in the DOM and the container reads t
 
 ### Deploy and Place
 
-Deploy exactly as a display fragment — the fragment lives in the site initializer tree and appears when the site is provisioned. See `scaffold-fragment` for the file layout and `rules/site-initializer-format.md` for the reprovision recipe.
+Deploy exactly as a display fragment — the fragment lives in the site initializer tree and appears when the site is provisioned. See `scaffold-fragment` for the file layout and `skills/deploy-and-verify/SKILL.md` → "Site Initializer Changes" for the reprovision recipe.
 
 Then bind it: open the page, select the Form Container's field, and choose the fragment from the field's input list. It appears only for fields whose type is in `typeOptions.fieldTypes`.
 

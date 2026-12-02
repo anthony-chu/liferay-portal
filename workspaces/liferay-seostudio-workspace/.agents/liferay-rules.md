@@ -17,7 +17,15 @@ Before answering, identify three things:
 
 1. **DXP version**: read `liferay.workspace.product` from `gradle.properties`. Quarterly releases (`-Qx`) and 7.4 lines use the modern path (Client Extensions, Objects, Fragments). Versions below 7.4 use legacy OSGi modules. **This pack is the same for every release**, so a 2026.Q1 workspace reads text verified on later quarters. Each skill states a release difference where it describes the feature ("on 2026.Q1 and 2026.Q2", or a heading prefixed `DXP 2026.Q3+:`); compare it with this version before acting. A `Verified on 2026.QN` note means unverified on any earlier quarter, and `Verified on 2026.Q2.7` means that patch only. "From source" means read from master source, not run.
 
-1. **Bundle state**: the `bundles` directory exists when `blade server init` has run. The Tomcat install lives at `bundles/tomcat*`. The active HTTP port is the `port` attribute on the `<Connector protocol="HTTP/1.1">` element in `bundles/tomcat*/conf/server.xml`. The default is 8080.
+1. **Running Liferay**: find the Liferay this workspace runs against. Check in this order and stop at the first that answers. A missing `bundles` directory does not mean no Liferay is running: a workspace that runs Liferay in Docker has none.
+
+	1. **Local bundle**: `bundles/tomcat*` exists (`blade server init` creates it). `${PORT}` is the `port` attribute on the `<Connector protocol="HTTP/1.1">` element in `bundles/tomcat*/conf/server.xml`, 8080 by default. The bundle is running when `curl --fail --output /dev/null --silent http://localhost:${PORT}/c/portal/status` succeeds.
+
+	1. **The workspace's Compose service**: `docker compose ps liferay`, run from the workspace root, lists a running container. `${PORT}` is a host port that its `PORTS` column maps to `8080`. More than one can appear (the sample workspace maps both `80` and `8080`); any of them reaches the same Liferay.
+
+	1. **Any other Liferay container**: `docker ps` lists a running container whose image is `liferay/dxp`, `liferay/portal`, or a workspace build of them (`liferay:local`, `<workspace>-liferay`). `${PORT}` is the host port its `PORTS` column maps to `8080`.
+
+	Probe `/c/portal/status` on that port before relying on it. When none of the three answers, no Liferay is running; use `workspace-init` to start one.
 
 ## Project Paths
 
@@ -40,7 +48,7 @@ Use Blade as the primary CLI. Prefer `blade gw <task>` over invoking Gradle dire
 - `blade init` to scaffold a workspace
 - `blade server init` to download the bundle
 - `blade server start --tail` to start Tomcat and tail the log
-- `blade gw deploy` to package and deploy a module or client extension
+- `blade gw deploy` to package and deploy a module or client extension, run in its directory (for a client extension, the one that holds its `client-extension.yaml`); on Docker, add `-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)` and never run `dockerDeploy` on its own (`skills/deploy-and-verify/SKILL.md`)
 - `blade gw tasks` to list available Gradle tasks
 
 ## AI Agent Guidelines
@@ -53,7 +61,7 @@ Use Blade as the primary CLI. Prefer `blade gw <task>` over invoking Gradle dire
 
 Stopping a running Liferay server interrupts the user: sessions end, open editors lose work, and the MCP connection drops without reconnecting. So the **user** decides how restarts are handled, once per session.
 
-**Covered:** any stop, restart, or kill of a running Tomcat or Liferay container — `shutdown.sh`/`startup.sh`, `blade server stop`, `docker compose down`/`restart`. It also covers anything that requires one, such as clearing `bundles/osgi/state`. **Not covered:** starting a server that is not running, when the user asked for it or a setup skill calls for it.
+**Covered:** any stop, restart, or kill of a running Tomcat or Liferay container — `shutdown.sh`/`startup.sh`, `blade server stop`, `docker compose stop`/`down`/`restart`, `docker stop`. It also covers anything that requires one, such as clearing `bundles/osgi/state`. **Not covered:** starting a server that is not running, when the user asked for it or a setup skill calls for it.
 
 **The first time a restart is needed in a session**, stop and ask which behavior the user wants for the rest of the session:
 
@@ -151,7 +159,7 @@ Every skill lives under `skills` and owns one workflow. Match the user's intent 
 | Author a new workspace skill from source code or a spec doc | `author-skill` |
 | Commit a workspace skill to liferay-portal | `commit-skill` |
 
-Site building is **site initializer first**: the `siteInitializer` CET tree is the single source of truth. Build by triggering the initializer, then iterate by editing the source tree and applying each change live (theme, objects, fragments) or by firing the initializer again with a clean redeploy, which updates the existing site (pages). Reprovision only to remove pages. See `rules/site-initializer-format.md`.
+Site building is **site initializer first**: the `siteInitializer` CET tree is the single source of truth. Build by triggering the initializer, then iterate by editing the source tree and applying each change live (theme, objects, fragments) or by firing the initializer again with a clean redeploy, which updates the existing site (pages). Reprovision only to remove pages. See `rules/site-initializer-runs.md`.
 
 ## Reference Cards
 
@@ -161,7 +169,12 @@ Reference cards under `rules` hold the data skills look up. Skills cite the card
 - `rules/guest-access.md` — what an anonymous visitor can and cannot read; read before building anything public
 - `rules/headless-apis.md` — REST modules, base URIs, OAuth scopes
 - `rules/feature-flags-catalog.md` — flag table with defaults and dependencies
-- `rules/site-initializer-format.md` — site initializer directory tree and per entity file formats
+- `rules/site-initializer-format.md` — site initializer directory tree, tokens, and the index of the cards below
+- `rules/site-initializer-design.md` — master pages, binding design through `settings`, and `layout-set` metadata
+- `rules/site-initializer-objects.md` — objects, picklists, relationships, and entries in the tree
+- `rules/site-initializer-pages.md` — `page.json`, `page-definition.json`, and how layouts are matched
+- `rules/site-initializer-root-files.md` — permissions, roles, users, accounts, navigation menus, and the other JSON files at the root of the tree
+- `rules/site-initializer-runs.md` — what another run of the initializer does, and how to read its log
 - `rules/object-actions-catalog.md` — triggers, conditions, action types
 - `rules/oauth-scopes.md` — `Liferay.*` scope strings for `oAuthApplicationHeadlessServer` blocks in CET scaffolding
 - `rules/page-types.md` — page types and their applicable APIs

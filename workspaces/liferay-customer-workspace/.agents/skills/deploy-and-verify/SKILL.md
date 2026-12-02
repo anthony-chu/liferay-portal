@@ -25,7 +25,7 @@ Run the deploy command and verify via logs and HTTP. Continue with the Workflow 
 
 ### Path B: Text Only Agent
 
-Provide the user with the exact command (Tomcat: `blade gw deploy`; Docker: `./gradlew deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"`). Ask them to paste back any lines containing `STARTED` or `Error`. For UI verification, instruct them to check the "Client Extensions" or "App Manager" Control Panel.
+Provide the user with the exact command, run in the directory that holds the client extension's `client-extension.yaml` (Tomcat: `cd client-extensions/<name> && blade gw deploy`; Docker: `cd client-extensions/<name> && blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"`). Ask them to paste back any lines containing `STARTED` or `Error`. For UI verification, instruct them to check the "Client Extensions" or "App Manager" Control Panel.
 
 ## Workflow
 
@@ -35,27 +35,29 @@ Target type drives the command:
 
 | Target type | Detection | Tomcat command | Docker command |
 | --- | --- | --- | --- |
-| Client extension | `client-extension.yaml` under `client-extensions/<name>` | `cd client-extensions/<name> && blade gw deploy` | `./gradlew deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"` |
+| Client extension | `client-extension.yaml` under `client-extensions/<name>` | `cd client-extensions/<name> && blade gw deploy` | `cd client-extensions/<name> && blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"` |
 | OSGi module | `bnd.bnd` and `build.gradle` under `modules/<name>` | `cd modules/<name> && blade gw deploy` | Same as client extension (run from module dir) |
 | Theme | `liferay-theme.json` under `themes/<name>` | `cd themes/<name> && blade gw deploy` | Same as client extension (run from theme dir) |
 | Fragment collection (file based) | `fragments/group/<collection>` under a site initializer | Deploys via the parent `siteInitializer` client extension | Same |
 
-When the target lives across multiple modules (siteInitializer with batch + layouts + fragments), deploy from the client extension root.
+Run a client extension's deploy in the directory that holds its `client-extension.yaml`, for Tomcat and Docker alike. From the workspace root, the same task deploys every client extension in the workspace. When the target lives across multiple modules (siteInitializer with batch + layouts + fragments), deploy from the client extension root.
 
-**Docker note**: do NOT use `docker cp` or `docker exec` for deployment. The Gradle deploy targets the running container directly via `-Ddeploy.docker.container.id`. The container must be running and healthy first.
+**Docker note**: do NOT use `docker cp` or `docker exec` for deployment. `blade gw deploy` targets the running container directly via `-Ddeploy.docker.container.id`. The container must be running and healthy first.
 
-**Initial Docker startup** (first run only): before the first `docker compose up`, build artifacts so they are present when the container initializes:
+**Do not run `dockerDeploy` on its own.** `blade gw deploy` already runs it: it only stages the zip into `build/docker/client-extensions` on the host, which reaches Liferay only through the next image build (`buildDockerImage`). The step that copies the zip into the running container is `dockerCopy`, which `deploy` adds only when `-Ddeploy.docker.container.id` is set. Verified on 2026.Q3.8: `dockerDeploy` alone left the container's `osgi/client-extensions` unchanged.
+
+**Initial Docker startup**: start the containers first and wait until `/c/portal/status` answers, then deploy each client extension with the command above, in its own directory:
 
 ```
-./gradlew deploy
-docker compose up
+docker compose up --detach
+cd client-extensions/<name> && blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"
 ```
 
-The workspace Gradle plugin outputs client extensions to a docker build directory, which docker-compose mounts into the container at `/opt/liferay/osgi/client-extensions`. After the container is up, switch to iterative deploys above.
+A deploy run before the container exists only stages the zip in `build/docker/client-extensions`; the workspace's compose file does not mount that directory, so the zip reaches Liferay only through an image build.
 
 ### Run the Deploy
 
-Always invoke through Blade for Tomcat (`blade gw deploy`) or Gradle for Docker. Capture the build output. A failure here is a build problem; surface the message and stop.
+Always invoke through Blade (`blade gw deploy`, with `-Ddeploy.docker.container.id` for Docker), never `./gradlew`, and run it in the directory that holds the client extension's `client-extension.yaml`. Capture the build output. A failure here is a build problem; surface the message and stop.
 
 **Parallel execution**: run the deploy command as a nonblocking background process so log watching can happen concurrently. Use whatever background execution mechanism your tool provides.
 
@@ -84,7 +86,7 @@ The bundle symbolic name comes from `Bundle-SymbolicName` in `bnd.bnd`. A client
 **For a `batch` or `siteInitializer` CET, `STARTED` is not the end of its work.** Wait for what the bundle does after it starts:
 
 - **`batch`:** each file logs `Started batch engine import task <id>` and `Finished batch engine import task <id> in N ms` (`BatchEngineImportTaskExecutorImpl`). On a **redeploy** the bundle logs `STARTED` first and the tasks run seconds later, after its OAuth application's configuration event; on a first deploy they ran before `STARTED`. So wait until as many tasks have finished, since your own deploy, as there are batch files, then read each task's `executeStatus` (`GET /o/headless-batch-engine/v1.0/import-task/{id}`): "Finished" is logged for a failed task too, and a failed file does not stop the later ones. Measured on 2026.Q2.7.
-- **`siteInitializer`:** wait for `Initialized <siteName> for group <id> in N ms` (`BundleSiteInitializer`), taking the log mark just before your own deploy, one initializer at a time (`rules/site-initializer-format.md`).
+- **`siteInitializer`:** wait for `Initialized <siteName> for group <id> in N ms` (`BundleSiteInitializer`), taking the log mark just before your own deploy, one initializer at a time (`rules/site-initializer-runs.md`).
 
 ### Smoke Check
 
@@ -115,6 +117,140 @@ When STARTED never appears:
 
   To debug, check by effect, for example a field the module writes, rather than by its log.
 
+## Site Initializer Changes
+
+The facts behind these steps, what another run does and how to read its log, are in `rules/site-initializer-runs.md`. The tree's format is in `rules/site-initializer-format.md`.
+
+On Docker, every `blade gw deploy` and `blade gw clean deploy` in this section also takes `-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)`, run in the client extension's directory (see "Identify the Target"). The `bundles/` paths in the commands below are Tomcat's; on Docker, read the log with `docker compose logs liferay`.
+
+The site initializer CET tree is the **single source of truth** for the site. Build the site by triggering the initializer, then iterate by editing the source tree and applying each change by the cheapest reliable path. Always edit the source files first; never hand edit the live site as the authoritative copy.
+
+| Change Type | How to Apply It | Delete the Site? |
+| --- | --- | --- |
+| Theme CSS content (CET already bound to the master) | Deploy the `themeCSS` CET (`blade gw deploy`) — it serves CSS live | No |
+| Binding a `themeCSS` CET or style book onto the master | Edit the master `page-definition.json` `settings`, then redeploy the initializer with a clean build | No |
+| Object definition or data | `object-admin` API, or edit the `object-definitions` directory and redeploy with a clean build | No |
+| Fragment content, new fragment, page composition | Edit the source tree, then **redeploy the initializer with a clean build** — the new run upserts | No |
+| Removing a page, or a broken/ambiguous upsert | Full reprovision: delete the site, recreate from the initializer | Yes |
+
+### Fire the Initializer Again
+
+Edit the source tree, then `blade gw clean deploy` the initializer. A bare `deploy` ships the stale zip, and a fragment change and a page change need a deploy order (`rules/site-initializer-runs.md` → "Firing the Initializer Again").
+
+### Apply a Fragment Change
+
+Fragments live in the initializer tree under `fragments/group/<collection-key>/fragments/<fragment-name>`. To change a fragment, edit those source files and fire the initializer again (clean redeploy) — and keep the deploy order from `rules/site-initializer-runs.md` → "Firing the Initializer Again" when the fragment is placed on initializer pages: fragment initializer first (upserts the FragmentEntry), the initializer that has the pages second (snapshots the code into `fragmententrylink` again).
+
+### Reprovision
+
+For removals, or when an upsert leaves the site in a doubtful state, delete the site and redeploy the initializer:
+
+```bash
+# Step 1. Delete the existing site — address it by its EXTERNAL REFERENCE CODE in the path,
+#    not its numeric ID (a numeric ID in this path returns 404).
+
+curl \
+	--request DELETE \
+	--silent \
+	--url "http://localhost:${PORT}/o/headless-admin-site/v1.0/sites/<site-erc>" \
+	--user "test@liferay.com:test"
+
+# Step 2. Redeploy the initializer CET. A siteInitializer CET that declares a
+#    siteExternalReferenceCode autoprovisions the site on deploy.
+#
+#    Liferay retriggers the initializer when the file install watcher sees a CHANGED
+#    zip in bundles/osgi/client-extensions — not when the Gradle task runs. Gradle's
+#    up to date check is content based, so with no source edit `blade gw deploy`
+#    prints BUILD SUCCESSFUL / "N up to date", rewrites nothing, and the site stays
+#    deleted. Force a new artifact when reprovisioning without a source change:
+
+rm -f bundles/osgi/client-extensions/<name>.zip
+
+cd client-extensions/<name> && blade gw clean deploy
+```
+
+Confirm the initializer actually ran — the count must increase, and `BUILD SUCCESSFUL` alone does not prove it did:
+
+```bash
+grep --count "Initializing <Site Name>" bundles/tomcat/logs/catalina.out
+```
+
+#### Do the Whole Cycle in One Command
+
+Run the steps by hand and you will eventually wait on a counter that already advanced, or read the previous run's log as if it were this one. Both cost minutes and neither announces itself. Capture the count **before** deleting, then block until it exceeds that:
+
+```bash
+#!/usr/bin/env bash
+
+#
+# reprovision.sh — delete the site, redeploy the initializer, wait, report.
+#
+
+set -o errexit
+set -o nounset
+set -o pipefail
+
+SITE_ERC="${SITE_ERC:?set SITE_ERC}"
+SITE_NAME="${SITE_NAME:?set SITE_NAME}"     # The "Initializing <SITE_NAME>" log string
+CET="${CET:?set CET}"                       # The client-extensions/<CET> directory
+PORT="${PORT:-8080}"
+LOG=bundles/tomcat/logs/catalina.out
+
+before=$(grep --count "Initializing ${SITE_NAME}" "${LOG}" || echo 0)
+
+curl \
+	--output /dev/null \
+	--request DELETE \
+	--silent \
+	--url "http://localhost:${PORT}/o/headless-admin-site/v1.0/sites/${SITE_ERC}" \
+	--user "test@liferay.com:test"
+
+rm -f "bundles/osgi/client-extensions/${CET}.zip"
+(cd "client-extensions/${CET}" && blade gw clean deploy >/dev/null)
+
+for _ in $(seq 1 100); do
+	[[ $(grep --count "Initializing ${SITE_NAME}" "${LOG}" || echo 0) -gt ${before} ]] && break
+	sleep 3
+done
+
+sleep 6   # Let the handlers finish after the "Initializing" line appears
+
+awk -v n=$((before + 1)) '/Initializing '"${SITE_NAME}"'/{c++} c>=n' "${LOG}" \
+	| grep --extended-regexp 'Invoking|Initialized|InitializationException|MustNotBeReserved'
+```
+
+Two details that are easy to get wrong by hand:
+
+- **`before` must be read before the delete**, not after the deploy. Reading it late means comparing the new run against itself, and the loop spins until it times out on a build that actually succeeded.
+- **The `Initializing` line is not the end of the run.** Handlers keep logging after it, so sampling immediately shows a partial list and a missing handler reads as a failure. The `sleep 6` covers this; for a large tree, assert on the `Initialized <Site> ... in N ms` line instead.
+
+The final `awk` prints only the newest run, which is the comparison that matters — see "Verify the Run" below, and `rules/site-initializer-runs.md` → "Reading the Log" for reading the timings.
+
+### Verify the Run
+
+Grep the handler log for whatever you just added, not only the object ones:
+
+```bash
+grep --extended-regexp 'Initializing|Invoking (addOrUpdateListTypeDefinitions|addObjectDefinitions|addOrUpdateObjectRelationships|addOrUpdateLayouts|addOrUpdateLayoutsContent|addLayoutPageTemplates|addStyleBookEntries|addFragmentEntries|addOrUpdateResourcePermissions)' \
+	bundles/tomcat/logs/catalina.out | tail -20
+```
+
+When a handler you expected is simply missing from the output, dump every line for the run before concluding it did not fire:
+
+```bash
+awk '/Initializing <Site Name>/{n++} n>=1' bundles/tomcat/logs/catalina.out \
+	| grep --extended-regexp 'Invoking|Initializing'
+```
+
+`n>=1` prints from the first run onward, so raise the threshold to skip earlier runs — `n>=2` means "the second run and everything after it", not the second run alone. Set it to the total number of `Initializing` lines to see only the latest.
+
+Search for the cause of a rollback (a failed run leaves no site):
+
+```bash
+grep --extended-regexp 'InitializationException|MustNotBeReserved|Unable to transform' \
+	bundles/tomcat/logs/catalina.out | head
+```
+
 ## MultiCET Deployment Sequencing
 
 When deploying multiple client extensions in the same cycle, deploy in this order so each later layer can resolve everything it depends on:
@@ -133,13 +269,17 @@ When deploying multiple client extensions in the same cycle, deploy in this orde
 
 **Tomcat only**: `blade server run` (foreground, real time logs) or `blade server start` (background). Prefer `blade server run` when debugging — `blade server start` can silently exit without console output. These commands do **not** work for Docker.
 
-**Docker**: `docker compose up` (foreground) or `docker compose up --detach` (background). Use `docker compose down` to stop.
+**Docker**: `docker compose up` (foreground) or `docker compose up --detach` (background), or the workspace's `scripts/bootstrap/start.sh`. To stop Liferay, stop only its service: `docker compose stop liferay`. A Liferay container started with `docker run` rather than Compose stops with `docker stop <container>`.
+
+**Never use `docker compose down` to stop or restart Liferay.** It removes the containers, and a database service without a named volume comes back empty on the next `up`: the workspace's `database` service keeps Postgres in an anonymous volume, which Compose does not reattach. Liferay then starts on an empty database while the named `liferay_data` volume still holds the old document library and search index. Verified with Docker Compose: the data survived `stop` and `up`, and was gone after `down` and `up`.
 
 ## Environment Specifics
 
 - **Tomcat**: if `configs/local/portal-ext.properties` changed, copy it to `bundles/portal-ext.properties` and restart the server, following `liferay-rules.md` → "Server Restarts". Do NOT use `blade gw initBundle` — it deletes the entire bundle directory.
-- **Docker (prebuilt image)**: configure via `liferay.env` environment variables. Changes require a container restart (`docker compose down && docker compose up`), under the same restart policy.
-- **Docker (custom image)**: if `docker-compose.yaml` uses `build:` instead of `image:`, configuration files in `configs/docker` are baked into the image by the workspace Gradle plugin. Rebuild the image to apply changes.
+- **Docker, an image the workspace builds** (`image: liferay:local`, which `scripts/bootstrap/build.sh` tags, or `build:`): the image bakes in `configs/`, and at startup the container copies `configs/<env>` into Liferay home, where `<env>` is the `LIFERAY_WORKSPACE_ENVIRONMENT` the compose file sets (`local` in this workspace). To change a portal property, edit `configs/<env>/portal-ext.properties`, rebuild the image with `scripts/bootstrap/build.sh`, then replace the container, following `liferay-rules.md` → "Server Restarts":
+  - **Started with Compose**: `docker compose stop liferay`, then `docker compose up --detach liferay`. Compose recreates only `liferay`, from the rebuilt image, and leaves `database` and its data running.
+  - **Started with `docker run`**: `docker stop <container>`, then remove it and run it again from the rebuilt image. `docker start` alone reuses the old image.
+- **Docker, a prebuilt `liferay/dxp` image**: configure via `liferay.env` environment variables, which apply only when the compose file declares `liferay.env` as an `env_file`. Then `docker compose stop liferay`, then `docker compose up --detach liferay`, under the same restart policy.
 
 ## portal-ext.properties Sync (Tomcat)
 

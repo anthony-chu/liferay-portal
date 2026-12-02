@@ -149,7 +149,7 @@ Access the value in `index.html` with `[configuration.buttonStyle]` or in `index
 The fragment lives in the `siteInitializer` tree and is created when the site is provisioned. Trigger the initializer (see `build-site` Phase 9 and `rules/site-initializer-format.md`); no separate fragment deploy is needed.
 
 **Iterating on a fragment — fire the initializer again from the tree:**
-Edit the source files in the site initializer tree and fire the initializer again (clean redeploy — that run upserts the FragmentEntry and snapshots placed fragments again; see `rules/site-initializer-format.md` → "Firing the initializer again UPSERTS" for the rule on deploy order and the delete + redeploy fallback). Object data is scoped at the company level and survives either path.
+Edit the source files in the site initializer tree and fire the initializer again (clean redeploy — that run upserts the FragmentEntry and snapshots placed fragments again; see `rules/site-initializer-runs.md` → "Firing the Initializer Again" for the rule on deploy order and the delete + redeploy fallback). Object data is scoped at the company level and survives either path.
 
 **A live fragment API does exist — it just will not save you the reprovision.** `headless-admin-fragment` is real and fully functional (see "The Live Fragment API" below). The reason you still reprovision is **propagation**, not a missing endpoint: Liferay copies a fragment's HTML, CSS and JS into each page's fragment *instance* when it is placed, so updating the library fragment leaves every page already using it untouched.
 
@@ -161,6 +161,8 @@ Verified on 2026.Q2 — a `PUT` that changed a fragment's CSS read back changed 
 cd client-extensions/<fragment-collection-name>
 blade gw deploy
 ```
+
+On Docker, run `blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"` instead (`skills/deploy-and-verify/SKILL.md` → "Identify the Target").
 
 ### Verify
 
@@ -250,7 +252,7 @@ Without this prefix, styles leak across fragments and produce unpredictable casc
 
 ### A Navigation Menu Macro Is Configured Outside the Fragment
 
-`[@liferay.navigation_menu /]` in a fragment renders the site's navigation portlet **without an instance ID**, so it keeps its settings (which menu, which template) in one preference row at the site level, which the theme's own header also uses and creates first. Nothing in a site initializer tree reaches that row, so on a new site the fragment lists every page. To show a named menu, use the Menu Display renderer with `fragmentConfig.source` (`skills/manage-pages/SKILL.md`), or write the row after the import (`rules/site-initializer-format.md` → "A fragment's `[@liferay.navigation_menu /]`"; verified on 2026.Q3.5).
+`[@liferay.navigation_menu /]` in a fragment renders the site's navigation portlet **without an instance ID**, so it keeps its settings (which menu, which template) in one preference row at the site level, which the theme's own header also uses and creates first. Nothing in a site initializer tree reaches that row, so on a new site the fragment lists every page. To show a named menu, use the Menu Display renderer with `fragmentConfig.source` (`skills/manage-pages/SKILL.md`), or write the row after the import (`rules/site-initializer-pages.md` → "A fragment's `[@liferay.navigation_menu /]`"; verified on 2026.Q3.5).
 
 ### Drop Zones
 
@@ -270,7 +272,7 @@ To create a container fragment that accepts nested content, use the `<lfr-drop-z
 </div>
 ```
 
-From a site initializer tree, fill each zone with a `FragmentDropZone` child of the Fragment element whose `definition.fragmentDropZoneId` names it: `{"definition": {"fragmentDropZoneId": "left"}, "pageElements": [...], "type": "FragmentDropZone"}`. Verified on 2026.Q2.7 with a header fragment with two zones in a master (its zones held Menu Display renderers, another fragment with its own zone, and Sections), rendered for Guest.
+From a site initializer tree, fill each zone with a `FragmentDropZone` child of the Fragment element, with a `definition.fragmentDropZoneId` naming it, listed in the same order as the zones in the fragment's HTML: `{"definition": {"fragmentDropZoneId": "left"}, "pageElements": [...], "type": "FragmentDropZone"}`. Verified on 2026.Q2.7 with a header fragment with two zones in a master (its zones held Menu Display renderers, another fragment with its own zone, and Sections), rendered for Guest. **On the published page the order decides, not the name:** `DropZoneDocumentFragmentEntryProcessor` fills the ith `<lfr-drop-zone>` with the ith child and matches `fragmentDropZoneId` only in edit mode, so a `right` child listed first renders in the left zone (verified on 2026.Q3.8).
 
 ### Edit Mode Awareness
 
@@ -419,7 +421,7 @@ To pass localized or configured strings to JS, put them on the wrapper as data a
 - **A literal `<#if …>` appears as text on the page**: directives in angle brackets are not evaluated in fragment HTML — fragment FreeMarker uses square brackets (`[#if]…[/#if]`). Either convert to square brackets or emit the markup unconditionally and hide it via a data attribute plus CSS. Until then, assume the toggle is also doing nothing.
 - **Fragment JS breaks with "Illegal return statement"**: `javaScriptModuleEnabled` defaults to true, so `index.js` is emitted as an **unwrapped `<script type="module">`** — a `return` at the top level is a syntax error that kills the whole file. Wrap fragment JS in an IIFE.
 - **A download link renders binary garbage inline**: SennaJS intercepts every `<a>` without `data-senna-off` or `target="_blank"`, so a `?download=true` link is fetched over XHR and rendered as text. The attribute must be on the anchor itself (an ancestor does not count); when the anchor comes from a bundled fragment that takes no attributes, set it in fragment JS: `anchor.setAttribute('data-senna-off', '')`.
-- **A fragment edit "will not deploy" after an earlier FTL error**: the errored fragment is stuck in Draft, which the initializer upsert never overwrites — clear/publish the Draft in the Fragments editor, then fire the initializer again. See `rules/site-initializer-format.md` → "Applying a Fragment Change".
+- **A fragment edit "will not deploy" after an earlier FTL error**: the errored fragment is stuck in Draft, which the initializer upsert never overwrites — clear/publish the Draft in the Fragments editor, then fire the initializer again. See `rules/site-initializer-runs.md` → "Fragment Changes".
 - **A new fragment imports as a Draft with no published version, and later edits never land**: check for an editable ID that appears twice in `index.html`, for example the same `data-lfr-editable-id` in both branches of an `[#if]…[#else]…[/#if]`. The import validates the raw HTML, branches included, and the duplicate silently leaves the fragment a Draft (`fragmententry.status` 2, `head` false, no published row), with nothing in the log. Pages placed in that first run still render its first markup, so it looks deployed, but every later run keeps that stale copy. Keep one element per editable ID and vary its attributes in FreeMarker instead (`aria-level="[#if …]2[#else]3[/#if]"`). Once the HTML was valid, the next run replaced the Draft with a published version (verified on 2026.Q2.7).
 
 ### Sharing Code Between Fragments: An Import Map Module

@@ -9,7 +9,7 @@ name: theme-and-design
 
 Three layers control a site's look and feel. Apply them in this order: themeCSS (base variables and overrides), style book (token values per site), master page (header/footer layout).
 
-When iterating on a site built from a site initializer, theme changes apply **live** via `blade gw deploy` of the `themeCSS` CET — no site reprovision needed (see `rules/site-initializer-format.md`).
+When iterating on a site built from a site initializer, theme changes apply **live** via `blade gw deploy` in the `themeCSS` CET's directory (on Docker, with `-Ddeploy.docker.container.id`) — no site reprovision needed (see `skills/deploy-and-verify/SKILL.md` → "Site Initializer Changes").
 
 ## When to Invoke
 
@@ -31,7 +31,7 @@ A `themeCSS` CET injects custom CSS that overrides Clay Design System variables.
 >
 > 1. **It needs its own project.** `themeCSS` is classified `frontend`; a `siteInitializer` is `batch`, and the workspace plugin forbids that combination. The theme is always a sibling project — see `rules/client-extension-types.md` → "Which Types May Share a Project".
 >
-> 1. **It is applied from the initializer tree through the master page, not `metadata.json`.** `layout-set/*/metadata.json` has no key for a client extension, but the master page's `page-definition.json` carries a top level `settings.themeCSSClientExtension` block whose `externalReferenceCode` is `"LXC:" + <config-erc>` (the same `settings` block also binds a style book and `globalCSSClientExtensions`). The resolver at render time walks layout → master layout → layout set, so one bind on the master cascades to every page using it and **survives reprovision**. See `rules/site-initializer-format.md` → "Binding Design to the Master via `settings`". Once the master binds the CET, switch Classic's own header and footer off in the same `settings`, as `themeSettings` beside `"themeName": "Classic"`: the layout set's `show-header` and `show-footer` no longer apply to its pages. Creating or changing the binding is a master composition change (applied the next time the initializer fires, after a clean redeploy); redeploying the CET updates the served CSS live once bound. The order of deploys matters: if the CET is not yet registered when the initializer imports the master, the bind is silently skipped (`No CET found for LXC:...`) — retrigger the initializer after the CET is up.
+> 1. **It is applied from the initializer tree through the master page, not `metadata.json`.** `layout-set/*/metadata.json` has no key for a client extension, but the master page's `page-definition.json` carries a top level `settings.themeCSSClientExtension` block whose `externalReferenceCode` is `"LXC:" + <config-erc>` (the same `settings` block also binds a style book and `globalCSSClientExtensions`). The resolver at render time walks layout → master layout → layout set, so one bind on the master cascades to every page using it and **survives reprovision**. See `rules/site-initializer-design.md` → "Binding Design to the Master via `settings`". Once the master binds the CET, switch Classic's own header and footer off in the same `settings`, as `themeSettings` beside `"themeName": "Classic"`: the layout set's `show-header` and `show-footer` no longer apply to its pages. Creating or changing the binding is a master composition change (applied the next time the initializer fires, after a clean redeploy); redeploying the CET updates the served CSS live once bound. The order of deploys matters: if the CET is not yet registered when the initializer imports the master, the bind is silently skipped (`No CET found for LXC:...`) — retrigger the initializer after the CET is up.
 >
 > So decide up front where each part of the look lives: the themeCSS CET bound to the master first, for the brand and every Clay level override, including those with no style book token (Classic exposes no `headings*` tokens); a style book bound alongside it for the values editors tune; fragment CSS only for one fragment's own look.
 
@@ -105,7 +105,7 @@ $box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 @import "custom";
 ```
 
-Build the SCSS to CSS: `blade gw buildClientExtension` or configure the Sass build in `build.gradle`. Then run `deploy-and-verify`.
+Build the SCSS to CSS: `blade gw buildClientExtension` in the CET's directory, or configure the Sass build in `build.gradle`. Then run `deploy-and-verify`.
 
 #### The Stock Theme Build Compiles Clay STATIC — Style Book Tokens Apply to Nothing
 
@@ -329,7 +329,7 @@ Consult learn.liferay.com for the full style book token reference (search `style
 
 Master pages define the persistent header and footer that surround all Content Pages assigned to that master.
 
-Author the master in the site initializer tree, under `layout-page-templates/master-pages/<name>` (see `rules/site-initializer-format.md` → "Master Pages"), and bind the theme, favicon, and style book from its `settings`. The API call below is for a change made once to a running instance. See `liferay-rules.md` → "Deliver Through Client Extensions".
+Author the master in the site initializer tree, under `layout-page-templates/master-pages/<name>` (see `rules/site-initializer-design.md` → "Master Pages"), and bind the theme, favicon, and style book from its `settings`. The API call below is for a change made once to a running instance. See `liferay-rules.md` → "Deliver Through Client Extensions".
 
 #### Create via API
 
@@ -376,7 +376,7 @@ The `DropZone` element must carry a `definition.fragmentSettings` block — a **
 
 `settings.masterPage.key` in each `page-definition.json` applies the master to the pages in the tree. Pages created later, in the UI or over REST, get the site's **default** master instead, so mark yours as the default, or new pages render without the header and footer.
 
-The tree cannot do this. `master-page.json` accepts only `key` and `name`, and an extra key such as `"defaultTemplate": true` makes the importer drop the master page: the site provisions with no master and every page loses its header and footer. This is one of the settings no client extension can carry, so it stays a step after deployment: script it next to the initializer and run it after each provision. Mark it over REST by sending the master page back with `markedAsDefault` set:
+The tree cannot do this. `master-page.json` accepts only `name`, and any other key, such as `"defaultTemplate": true` or `"key"` (verified on 2026.Q3.8), makes the importer drop the master page: the site provisions with no master and every page loses its header and footer. This is one of the settings no client extension can carry, so it stays a step after deployment: script it next to the initializer and run it after each provision. Mark it over REST by sending the master page back with `markedAsDefault` set:
 
 ```bash
 SITE="http://localhost:${PORT}/o/headless-admin-site/v1.0/sites/<site-erc>"

@@ -50,7 +50,7 @@ Three verified boundaries decide where things live:
 
 ## A Site's Channel From a Site Initializer
 
-A site initializer's tree can create the site's channel: `site-initializer/commerce-channel.json`, which the Commerce extender upserts by site. It takes `Channel`'s own fields only, and every later run `PUT`s it, which clears the price display type and the discount target (verified on 2026.Q3). The format and every behavior are documented in `rules/site-initializer-format.md` → "`commerce-channel.json`". Without a channel, the account selector fragment renders "This site does not have a channel" and `Liferay.CommerceContext.account` is empty, so fragment JS that reads the selected account gets nothing.
+A site initializer's tree can create the site's channel: `site-initializer/commerce-channel.json`, which the Commerce extender upserts by site. It takes `Channel`'s own fields only, and every later run `PUT`s it, which clears the price display type and the discount target (verified on 2026.Q3). The format and every behavior are documented in `rules/site-initializer-root-files.md` → "`commerce-channel.json`". Without a channel, the account selector fragment renders "This site does not have a channel" and `Liferay.CommerceContext.account` is empty, so fragment JS that reads the selected account gets nothing.
 
 ## Storefront, Pricing Visibility, and Checkout
 

@@ -276,11 +276,15 @@ ps -o pid=,ppid=,sid=,args= -p "$(pgrep -d , -f "[n]ode ${WORKSPACE}/client-exte
   type: siteInitializer
 
 <workspace-id>-site-oauth:
+  .serviceAddress: localhost:8080
+  .serviceScheme: http
   name: <Site Name> OAuth
   scopes:
     - Liferay.Headless.Site.everything
   type: oAuthApplicationHeadlessServer
 ```
+
+Keep `.serviceAddress` and `.serviceScheme` on the OAuth entry: without them every deploy logs a `NullPointerException` and an `OAuth2ApplicationHomePageURLSchemeException` for the OAuth application (verified on 2026.Q3.8).
 
 Populate `site-initializer` per `rules/site-initializer-format.md`.
 
@@ -302,7 +306,7 @@ If `rules/client-extension-types.md` shows "Yes" in the OAuth column, call `setu
 
 ### Deploy and Verify
 
-Call `deploy-and-verify`. For microservice CETs, also start the microservice process on the declared port before the smoke check.
+Load `skills/deploy-and-verify/SKILL.md` and follow it to deploy the new project: it holds the deploy command for Tomcat and for Docker, run with `blade gw` in the directory that holds this project's `client-extension.yaml`. For microservice CETs, also start the microservice process on the declared port before the smoke check.
 
 ### Troubleshoot
 
