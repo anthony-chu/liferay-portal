@@ -130,10 +130,12 @@ This table is the subset for the page API; `rules/feature-flags-catalog.md` is c
 
 | `type` | What It Links To |
 | --- | --- |
-| `layout` | A page in the current site (by UUID or friendly URL) |
+| `layout` | A page in the current site, by friendly URL (with `privateLayout`) |
 | `url` | An arbitrary absolute URL |
 | `node` | A nonclickable label grouping child items |
-| `asset-publisher` | Dynamic list from Asset Publisher portlet |
+| `display-page` | An entry's display page, named by `key`; an item without one is skipped silently |
+
+Any other type, `asset-publisher` included, throws `InvalidSiteNavigationMenuItemTypeException` and rolls back the whole run (verified on 2026.Q3.8).
 
 ## References
 

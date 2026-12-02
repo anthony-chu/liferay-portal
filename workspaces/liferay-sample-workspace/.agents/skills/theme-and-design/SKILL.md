@@ -376,7 +376,7 @@ The `DropZone` element must carry a `definition.fragmentSettings` block — a **
 
 `settings.masterPage.key` in each `page-definition.json` applies the master to the pages in the tree. Pages created later, in the UI or over REST, get the site's **default** master instead, so mark yours as the default, or new pages render without the header and footer.
 
-The tree cannot do this. `master-page.json` accepts only `key` and `name`, and an extra key such as `"defaultTemplate": true` makes the importer drop the master page: the site provisions with no master and every page loses its header and footer. This is one of the settings no client extension can carry, so it stays a step after deployment: script it next to the initializer and run it after each provision. Mark it over REST by sending the master page back with `markedAsDefault` set:
+The tree cannot do this. `master-page.json` accepts only `name`, and any other key, such as `"defaultTemplate": true` or `"key"` (verified on 2026.Q3.8), makes the importer drop the master page: the site provisions with no master and every page loses its header and footer. This is one of the settings no client extension can carry, so it stays a step after deployment: script it next to the initializer and run it after each provision. Mark it over REST by sending the master page back with `markedAsDefault` set:
 
 ```bash
 SITE="http://localhost:${PORT}/o/headless-admin-site/v1.0/sites/<site-erc>"

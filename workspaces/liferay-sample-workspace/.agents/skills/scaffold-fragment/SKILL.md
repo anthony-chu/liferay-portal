@@ -272,7 +272,7 @@ To create a container fragment that accepts nested content, use the `<lfr-drop-z
 </div>
 ```
 
-From a site initializer tree, fill each zone with a `FragmentDropZone` child of the Fragment element whose `definition.fragmentDropZoneId` names it: `{"definition": {"fragmentDropZoneId": "left"}, "pageElements": [...], "type": "FragmentDropZone"}`. Verified on 2026.Q2.7 with a header fragment with two zones in a master (its zones held Menu Display renderers, another fragment with its own zone, and Sections), rendered for Guest.
+From a site initializer tree, fill each zone with a `FragmentDropZone` child of the Fragment element, with a `definition.fragmentDropZoneId` naming it, listed in the same order as the zones in the fragment's HTML: `{"definition": {"fragmentDropZoneId": "left"}, "pageElements": [...], "type": "FragmentDropZone"}`. Verified on 2026.Q2.7 with a header fragment with two zones in a master (its zones held Menu Display renderers, another fragment with its own zone, and Sections), rendered for Guest. **On the published page the order decides, not the name:** `DropZoneDocumentFragmentEntryProcessor` fills the i-th `<lfr-drop-zone>` with the i-th child and matches `fragmentDropZoneId` only in edit mode, so a `right` child listed first renders in the left zone (verified on 2026.Q3.8).
 
 ### Edit Mode Awareness
 

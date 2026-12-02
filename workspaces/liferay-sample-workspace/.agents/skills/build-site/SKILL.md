@@ -159,7 +159,7 @@ For each page in the confirmed scope, call `manage-pages` to author it in the in
 
 1. Write `page-definition.json` composing the page with fragment elements (using keys from Phase 5).
 
-1. Add the navigation menu and SEO metadata via the initializer's `layout-set` directory and page metadata.
+1. Add the navigation menu in `site-navigation-menus.json` and the SEO metadata in each page's `page.json`. The `layout-set` directory holds only the theme.
 
 The pages come into being when the initializer is triggered in Phase 9.
 
@@ -185,32 +185,19 @@ For each role in the confirmed scope, call `manage-roles-permissions`:
 
 ### Phase 9: Provision the Site
 
-Deploy the CET and trigger the initializer. This creates the site with its fragments, pages, and roles in one pass:
+Deploy the CET. A `siteInitializer` CET that declares `siteExternalReferenceCode` creates the site with its fragments, pages, and roles on deploy:
 
 ```bash
-# Deploy the site initializer CET
-
-cd client-extensions/<site-init-name> && blade gw deploy
-
-# Trigger it to create the site
-
-curl \
-	--data '{
-		"membershipType": "open",
-		"name": "<Site Name>",
-		"templateType": "site-initializer",
-		"templateKey": "<workspace-id>-site-init"
-	}' \
-	--header "Content-Type: application/json" \
-	--request POST \
-	--silent \
-	--url "http://localhost:${PORT}/o/headless-admin-site/v1.0/sites" \
-	--user "test@liferay.com:test"
+cd client-extensions/<site-init-name> && blade gw clean deploy
 ```
 
-> **Caution:** resolving a site initializer template through `POST /sites` is unreliable (the current `Site` DTO uses `templateKey`, not `templateExternalReferenceCode`). The portable path is to let the `siteInitializer` CET autoprovision on deploy, and to reprovision by **delete then redeploy** — see `rules/site-initializer-format.md`.
+On Docker, add `-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)` to the same command (`skills/deploy-and-verify/SKILL.md` → "Identify the Target").
 
-Save the site's `externalReferenceCode` as `<site-erc>` from the response.
+Wait for `Initialized <siteName> for group <id>` before checking the site (`skills/deploy-and-verify/SKILL.md` → "Site Initializer Changes").
+
+> **Do not trigger it with `POST /o/headless-admin-site/v1.0/sites` and a `templateKey`.** A client extension initializer is not in the registry that call searches, so every key answers `400` "No site initializer was found for site template key …" (verified on 2026.Q3.8; `rules/site-initializer-format.md` → "Triggering the Initializer").
+
+The site's external reference code is the CET's `siteExternalReferenceCode`; use it as `<site-erc>`.
 
 ### Phase 10: Verification
 
@@ -257,17 +244,17 @@ Report the final state: objects created, pages created, roles created, site URL,
 
 ## Iterating on the Site
 
-After the initial build, the user improves the site through natural language prompts. The initializer tree stays the source of truth: edit the source files first, then apply the change by the cheapest reliable path. The initializer runs only at site creation, so only page changes force a reprovision.
+After the initial build, the user improves the site through natural language prompts. The initializer tree stays the source of truth: edit the source files first, then apply the change by the cheapest reliable path. Each deploy of a changed initializer zip fires it again and updates the existing site, so only removing a page forces a reprovision (`rules/site-initializer-runs.md`).
 
 | Prompt Intent | Source Edit | How to Apply | Reprovision? |
 | --- | --- | --- | --- |
-| "Give me a unified theme" | `themeCSS` CET (+ style book, master page) | `theme-and-design` → `blade gw deploy` | No |
-| "Replace the hardcoded list with an object" | object definition + data in the `batch` directory | `manage-objects` → `object-admin` API / batch import | No |
-| "Edit / restyle a fragment" | `fragments/group/<key>/...` | `scaffold-fragment` → reprovision (there is no portable live fragment import endpoint) | Yes |
-| "Add a new fragment" | new `fragments/group/<key>/...` | `scaffold-fragment` → reprovision | Yes |
-| "Add a page" / recompose a page | `layouts/<NN>/page*.json` | reprovision (delete + recreate from initializer) | Yes |
+| "Give me a unified theme" | `themeCSS` CET (+ style book, master page) | `theme-and-design` → `blade gw deploy` in the CET's directory, with the container ID on Docker | No |
+| "Replace the hardcoded list with an object" | object definition in `object-definitions`, data in `object-entries` | `manage-objects` → `object-admin` API / batch import | No |
+| "Edit / restyle a fragment" | `fragments/group/<key>/...` | `scaffold-fragment` → clean redeploy of the initializer | No |
+| "Add a new fragment" | new `fragments/group/<key>/...` | `scaffold-fragment` → clean redeploy of the initializer | No |
+| "Add a page" / recompose a page | `layouts/<NN>/page*.json` | clean redeploy of the initializer, which updates the page in place (verified on 2026.Q3.8); reprovision only to remove a page | No |
 
-Object definitions and entries are scoped at the company level, so a reprovision for a page change preserves runtime data. See `rules/site-initializer-format.md` for the reprovision commands.
+Object definitions and entries are scoped at the company level, so a reprovision to remove a page preserves runtime data. See `skills/deploy-and-verify/SKILL.md` → "Site Initializer Changes" for the reprovision commands.
 
 ## Example Prompt Interpretation
 

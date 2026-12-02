@@ -60,8 +60,10 @@ The action decides which resource name to grant on. Getting this wrong applies c
 
 | Resource | Actions | Guest may hold |
 | --- | --- | --- |
-| `com.liferay.object.model.ObjectEntry#<id>` — what `[$OBJECT_DEFINITION_CLASS_NAME:<Name>$]` resolves to | `VIEW`, `UPDATE`, `DELETE`, `PERMISSIONS` | `VIEW` |
+| The entry resource — write as the bare token `[$OBJECT_DEFINITION_CLASS_NAME:<Name>$]`, **not** a hand concatenated `"com.liferay.object.model.ObjectEntry#" + [$OBJECT_DEFINITION_ID:<Name>$]` string | `VIEW`, `UPDATE`, `DELETE`, `PERMISSIONS` | `VIEW` |
 | `com.liferay.object#<id>` — write as `com.liferay.object#[$OBJECT_DEFINITION_ID:<Name>$]` | `ADD_OBJECT_ENTRY`, `PERMISSIONS` | `ADD_OBJECT_ENTRY` |
+
+**What the token actually resolves to, and why the hand built form fails silently:** `[$OBJECT_DEFINITION_CLASS_NAME:<Name>$]` resolves to the definition's own **suffixed** class name, `com.liferay.object.model.ObjectDefinition#<shortcode>` (confirmed via `GET /o/object-admin/v1.0/object-definitions/<id>` → `className`; the same value `rules/page-types.md` → "Display Page Template Binding" documents for DPT binding). Liferay's entry level ACL is keyed by that `ObjectDefinition#<shortcode>` string, not by `com.liferay.object.model.ObjectEntry#<numeric-id>` — so write the resource name as the bare token and let it resolve, never concatenate a literal `"com.liferay.object.model.ObjectEntry#"` prefix onto the definition ID yourself. A grant built that way does not throw: `addOrUpdateResourcePermissions` logs `No resource action found with name com.liferay.object.model.ObjectEntry#<id> and action IDs VIEW`, applies nothing, and the whole site still provisions — Guest gets `totalCount: 0` from `/o/c/<plural>` with no further signal (verified on 2026.Q3.8: switching the same grant from the concatenated form to the bare token turned the WARN into a silent 0 ms run and took Guest's count on `/o/c/events` from 0 to the real total).
 
 `UPDATE`, `DELETE`, and `PERMISSIONS` are `guest-unsupported` — ungrantable to Guest at any scope.
 

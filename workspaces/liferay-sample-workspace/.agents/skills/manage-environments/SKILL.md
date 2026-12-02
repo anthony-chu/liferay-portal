@@ -149,8 +149,8 @@ curl \
 	--silent \
 	--url "http://localhost:${PORT}/o/headless-admin-site/v1.0/sites/<site-erc>/site-pages/<page-erc>?nestedFields=pageSpecifications" \
 	--user "test@liferay.com:test" \
-	| jq '{friendlyURL: .friendlyUrlPath_i18n.en_US, name: .name_i18n.en_US, type: .type}' \
-	> site-initializer/layouts/01_home/page.json
+	| jq '{friendlyURL: .friendlyUrlPath_i18n.en_US, name: .name_i18n.en_US, type: "Content"}' \
+	> site-initializer/layouts/01-home/page.json
 
 # Note: there is no /site-pages/{id}/page-definition subresource. The page composition lives in
 # the page's pageSpecifications (fetched via ?nestedFields=pageSpecifications above) and must be
@@ -158,11 +158,13 @@ curl \
 # spec (get-openapi MCP tool, or GET /o/headless-admin-site/v1.0/openapi.json).
 ```
 
-**Step 3 — Capture object definitions**: Export definitions and place them under `site-initializer/batch/02-object-definition.batch-engine-data.json` using the batch engine data format (see `rules/site-initializer-format.md`).
+`page.json` takes the `LayoutConstants` type names (`Content`, `Portlet`, `URL`, …), not the API's `ContentPage`: a page written with `"type": "ContentPage"` imports as an unknown type that answers `200` and renders nothing (verified on 2026.Q3.8). Write `Content` for a content page, and the matching name for any other type.
+
+**Step 3 — Capture object definitions**: Export each definition as a raw DTO into `site-initializer/object-definitions/<NN-name>.json` (see `rules/site-initializer-objects.md`). A site initializer has no `batch` directory: files under `site-initializer/batch` are packaged and ignored (verified on 2026.Q3.8).
 
 **Step 4 — Capture fragments**: Copy the deployed fragment source directories into `site-initializer/fragments/group`.
 
-**Step 5 — Capture picklists**: Export list type definitions to `site-initializer/batch/00-list-type-definition.batch-engine-data.json`.
+**Step 5 — Capture picklists**: Export each list type definition as a raw DTO into `site-initializer/list-type-definitions/<name>.json`.
 
 **Step 6 — Commit and deploy to the target environment** via `deploy-and-verify`.
 

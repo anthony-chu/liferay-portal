@@ -78,11 +78,11 @@ The `key` is the fragment's directory name under the collection's `fragments` fo
 
 #### Navigation and SEO
 
-Set sitewide navigation and theme in `site-initializer/layout-set/public/metadata.json`. Per page SEO metadata lives alongside the page in `page.json`.
+Set the site's navigation menus in `site-initializer/site-navigation-menus.json` and its theme in `site-initializer/layout-set/public/metadata.json`, which reads only `themeName` and `settings` and has no key for a menu. Per page SEO metadata lives alongside the page in `page.json`.
 
 #### Provision
 
-Trigger (or, for changes to the `layouts` directory on an existing site, reprovision) the site — delete and recreate it from the initializer. See `rules/site-initializer-format.md` for the commands. Because the source tree is current and object data is scoped at the company level, runtime entries survive the reprovision.
+Deploy the initializer to create the site. For changes to the `layouts` directory on an existing site, edit the tree and deploy it again with a clean build: that run updates the existing pages in place (verified on 2026.Q3.8). Delete and recreate the site only to remove a page. See `skills/deploy-and-verify/SKILL.md` → "Site Initializer Changes" for the commands. Because the source tree is current and object data is scoped at the company level, runtime entries survive the reprovision.
 
 ### Display Object Data on a Page
 
@@ -118,42 +118,58 @@ Compose it in `page-definition.json` (see the `Collection` / `CollectionItem` el
 
 1. **`CollectionItem` element** — nest one inside the Collection; its child `pageElements` are the per entry template (typically a custom card fragment from `scaffold-fragment`).
 
-1. **Map fragment fields to object fields** — on each editable fragment field, point the mapping at the object field and source it from the current collection item:
+1. **Map fragment fields to object fields** — on each editable fragment field, point the mapping at the object field and source it from the current collection item. **`fragmentFields` nests inside `definition`, as a sibling of `fragment`/`fragmentConfig` — never as a sibling of `definition` itself** (see "`fragmentFields` Nests Inside `definition`, Never Beside It" below):
 
 	```json
-	"fragmentFields": [
-		{
-			"id": "<editable-id>",
-			"value": {
-				"text": {
-					"mapping": {
-						"fieldKey": "ObjectField_<field>",
-						"itemReference": {"contextSource": "CollectionItem"}
+	{
+		"definition": {
+			"fragment": {"key": "<fragment-name>", "siteKey": "[$GROUP_KEY$]"},
+			"fragmentFields": [
+				{
+					"id": "<editable-id>",
+					"value": {
+						"text": {
+							"mapping": {
+								"fieldKey": "ObjectField_<field>",
+								"itemReference": {"contextSource": "CollectionItem"}
+							}
+						}
 					}
 				}
-			}
-		}
-	]
+			]
+		},
+		"type": "Fragment"
+	}
 	```
 
 #### Setting Literal Text (Not Mapped)
 
-The same `fragmentFields` array also sets a fixed value, using `value_i18n` where a mapped field would use `mapping`. Use it whenever one section fragment appears on several pages — without it every instance renders the fragment's default text, so a shared heading silently reads "Upcoming Events" on the register page:
+The same `fragmentFields` array also sets a fixed value, using `value_i18n` where a mapped field would use `mapping`. Use it whenever one section fragment appears on several pages — without it every instance renders the fragment's default text, so a shared heading silently reads "Upcoming Events" on the register page. As above, it nests inside `definition`:
 
 ```json
-"fragmentFields": [
-	{
-		"id": "<editable-id>",
-		"value": {
-			"fragmentLink": {},
-			"text": {
-				"value_i18n": {
-					"en_US": "<literal text>"
+{
+	"definition": {
+		"fragment": {
+			"key": "<fragment-name>",
+			"siteKey": "[$GROUP_KEY$]"
+		},
+		"fragmentFields": [
+			{
+				"id": "<editable-id>",
+				"value": {
+					"fragmentLink": {
+					},
+					"text": {
+						"value_i18n": {
+							"en_US": "<literal text>"
+						}
+					}
 				}
 			}
-		}
-	}
-]
+		]
+	},
+	"type": "Fragment"
+}
 ```
 
 ##### A Literal Override Replaces the Editable's Inner Markup
@@ -177,7 +193,7 @@ It also means the page has no `<h2>` where the author intended one. Make the hea
 
 #### Per Instance Configuration — `fragmentConfig`
 
-`fragmentFields` sets *editable regions*. A sibling key, `fragmentConfig`, sets the fragment's **`configuration.json` values** for that one placement, and it is what lets a single fragment serve several pages with different behavior instead of forking it:
+`fragmentFields` sets *editable regions*. A sibling key **inside `definition`**, `fragmentConfig`, sets the fragment's **`configuration.json` values** for that one placement, and it is what lets a single fragment serve several pages with different behavior instead of forking it:
 
 ```json
 {
@@ -197,7 +213,35 @@ It also means the page has no `<h2>` where the author intended one. Make the hea
 }
 ```
 
-`fragmentConfig` and `fragmentFields` are independent — use either, both, or neither on a placement.
+`fragmentConfig` and `fragmentFields` are independent — use either, both, or neither on a placement. Both sit **inside `definition`**, alongside `fragment` — see the next section for why that placement is not optional.
+
+##### `fragmentFields` Nests Inside `definition`, Never Beside It
+
+The site initializer's layout importer deserializes each page element against `com.liferay.headless.delivery.dto.v1_0.PageElement` (not the newer `headless-admin-site` DTO of the same name, which has a different, incompatible shape — the two are easy to conflate). That class recognizes exactly five properties at the element's top level: `type`, `definition`, `pageElements`, `id`, `xClassName`. `definition` is the only one of those typed as a free form, unvalidated `object`, which is why `fragment`, `fragmentConfig`, and `fragmentFields` all have to live **inside** it.
+
+Writing `"fragmentFields"` as a **sibling of `"definition"`** — `{"definition": {...}, "fragmentFields": [...], "type": "Fragment"}` — throws Jackson's `UnrecognizedPropertyException` on import. Inside a site initializer, that exception is an `InitializationException` that **rolls back the entire site creation transaction**, the same silent-rollback failure mode as an invalid fragment `configuration.json` (`scaffold-fragment` → "Configuration Field Types"). The OSGi bundle still reaches `STARTED` and Gradle still reports `BUILD SUCCESSFUL`, so the only symptom is that the site was never created or updated — read `rules/site-initializer-runs.md` → "A failed initialization rolls the site back". Verified live on 2026.Q3.8 by comparing the stack trace's named class against that module's own `GET /o/headless-delivery/v1.0/openapi.json`.
+
+The correct shape, for any `Fragment` element using `fragmentFields` (literal or mapped):
+
+```json
+{
+	"definition": {
+		"fragment": {
+			"key": "<fragment-name>",
+			"siteKey": "[$GROUP_KEY$]"
+		},
+		"fragmentConfig": {
+			"...": "..."
+		},
+		"fragmentFields": [
+			{
+				"...": "..."
+			}
+		]
+	},
+	"type": "Fragment"
+}
+```
 
 Keys are the `name` values from `configuration.json`, and each value must match how that field is declared there — a `checkbox` takes a real JSON boolean, and a `select` whose `validValues` are strings takes the string (so `"3"`, not `3`). Verified in a site initializer `page-definition.json` on 2026.Q2: the same `event-list` fragment rendered `maxItems="3" showCapacity=false layout="grid"` on one page and `200 / true / rows` on another. Whether a numeric `select` also accepts a bare number was not tested — declaring `validValues` as strings and passing strings is the form known to work.
 
@@ -250,7 +294,7 @@ Converting another page builder's layout into a tree (verified on 2026.Q2.7 by i
 - **Visibility by viewport imports and renders.** `"fragmentStyle": {"hidden": true}` hides an element on desktop, and `"fragmentViewports": [{"fragmentViewportStyle": {"hidden": false}, "id": "tablet" | "landscapeMobile" | "portraitMobile"}]` shows it again below 992px, 768px, and 576px. Both land in `/o/layout-common-styles/main.css` as `display: none` / `display: block` rules per media query, and the content stays in the HTML (so `curl` text checks still see it). It works on Sections and Fragments, so the copies of a block that a source layout shows only on desktop or mobile keep their behavior. Keep it off Rows: the `display: block` override would replace the row's flex.
 - **An element's `customCSS` carries what `fragmentStyle` cannot** (verified on 2026.Q2.7, Fragments and Sections, rendered for Guest): write it against `.[$FRAGMENT_CLASS$]`, which the page's style sheet (`/o/layout-common-styles/main.css`, `LayoutStructureCommonStylesCSSServlet`) replaces with the element's own class; the site initializer's `[$…$]` token substitution leaves an unknown token as written (`StringUtil.replaceToStringBundler`). Used for a source builder's color overlay (a `::before` layer: `.[$FRAGMENT_CLASS$] { isolation: isolate; position: relative; } .[$FRAGMENT_CLASS$]::before { background: …; content: ""; inset: 0; opacity: …; position: absolute; z-index: -1; }`, above the section's own background color or image, below its content), a button's own colors (`.[$FRAGMENT_CLASS$] .btn { … }`, which outranks Clay's `.btn-primary`), and the boxes of each element (background, border, radius, padding). A migration that drops these renders light text written for a dark overlay on the bare background.
 - **`fragmentStyle` values that are not tokens are written raw:** `"#00376c"`, `"rgba(178,210,232,0.5)"`, `"maxWidth": "640px"`, and `"marginLeft": "auto"` all reach the style sheet as given. Spacing keys (`paddingTop`, ...) take Clay spacer indexes as strings.
-- **The OOTB Accordion and Tabs take their content through drop zones.** `BASIC_COMPONENT-accordion` is one panel (title editable `accordion-title`, starts expanded) with one drop zone. `BASIC_COMPONENT-tabs` takes `fragmentConfig.numberOfTabs` as a string, titles in `title1`…`titleN` and drop zones `"1"`…`"N"`. Nest `{"definition": {"fragmentDropZoneId": "<n>"}, "pageElements": [...], "type": "FragmentDropZone"}` children on the Fragment element; the content renders for Guest. The Tabs' mobile toggle says "Tab 1" in the HTML until its script writes the active title there, so a placeholder grep must skip `.navbar-toggler`.
+- **The OOTB Accordion and Tabs take their content through drop zones.** `BASIC_COMPONENT-accordion` is one panel (title editable `accordion-title`, starts expanded) with one drop zone. `BASIC_COMPONENT-tabs` takes `fragmentConfig.numberOfTabs` as a string, titles in `title1`…`titleN` and drop zones `"1"`…`"N"`. Nest `{"definition": {"fragmentDropZoneId": "<n>"}, "pageElements": [...], "type": "FragmentDropZone"}` children on the Fragment element, in the zones' order; the content renders for Guest. On the published page each zone takes the child at its position, and `fragmentDropZoneId` is matched only in the editor (verified on 2026.Q3.8). The Tabs' mobile toggle says "Tab 1" in the HTML until its script writes the active title there, so a placeholder grep must skip `.navbar-toggler`.
 - **`BASIC_COMPONENT-image`'s "original size" (`imageSize: "w-0"`) has no CSS rule** in Classic, so a large image renders at its natural width and the fragment's `overflow-hidden` crops it. Use `w-100` and cap the fragment with `fragmentStyle.maxWidth` at the size the source showed.
 - **A text editable's literal value is escaped once:** `"Boards &amp; Commissions"` renders as "Boards & Commissions", never `&amp;amp;`.
 
