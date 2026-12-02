@@ -302,7 +302,7 @@ If `rules/client-extension-types.md` shows "Yes" in the OAuth column, call `setu
 
 ### Deploy and Verify
 
-Call `deploy-and-verify`. For microservice CETs, also start the microservice process on the declared port before the smoke check.
+Load `skills/deploy-and-verify/SKILL.md` and follow it to deploy the new project: it holds the deploy command for Tomcat and for Docker, run with `blade gw` in the directory that holds this project's `client-extension.yaml`. For microservice CETs, also start the microservice process on the declared port before the smoke check.
 
 ### Troubleshoot
 

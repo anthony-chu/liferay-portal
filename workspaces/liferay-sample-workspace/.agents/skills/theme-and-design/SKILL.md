@@ -9,7 +9,7 @@ name: theme-and-design
 
 Three layers control a site's look and feel. Apply them in this order: themeCSS (base variables and overrides), style book (token values per site), master page (header/footer layout).
 
-When iterating on a site built from a site initializer, theme changes apply **live** via `blade gw deploy` of the `themeCSS` CET — no site reprovision needed (see `rules/site-initializer-format.md`).
+When iterating on a site built from a site initializer, theme changes apply **live** via `blade gw deploy` in the `themeCSS` CET's directory (on Docker, with `-Ddeploy.docker.container.id`) — no site reprovision needed (see `skills/deploy-and-verify/SKILL.md` → "Site Initializer Changes").
 
 ## When to Invoke
 
@@ -105,7 +105,7 @@ $box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 @import "custom";
 ```
 
-Build the SCSS to CSS: `blade gw buildClientExtension` or configure the Sass build in `build.gradle`. Then run `deploy-and-verify`.
+Build the SCSS to CSS: `blade gw buildClientExtension` in the CET's directory, or configure the Sass build in `build.gradle`. Then run `deploy-and-verify`.
 
 #### The Stock Theme Build Compiles Clay STATIC — Style Book Tokens Apply to Nothing
 

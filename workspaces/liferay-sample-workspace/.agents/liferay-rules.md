@@ -48,7 +48,7 @@ Use Blade as the primary CLI. Prefer `blade gw <task>` over invoking Gradle dire
 - `blade init` to scaffold a workspace
 - `blade server init` to download the bundle
 - `blade server start --tail` to start Tomcat and tail the log
-- `blade gw deploy` to package and deploy a module or client extension
+- `blade gw deploy` to package and deploy a module or client extension, run in its directory (for a client extension, the one that holds its `client-extension.yaml`); on Docker, add `-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)` and never run `dockerDeploy` on its own (`skills/deploy-and-verify/SKILL.md`)
 - `blade gw tasks` to list available Gradle tasks
 
 ## AI Agent Guidelines
@@ -61,7 +61,7 @@ Use Blade as the primary CLI. Prefer `blade gw <task>` over invoking Gradle dire
 
 Stopping a running Liferay server interrupts the user: sessions end, open editors lose work, and the MCP connection drops without reconnecting. So the **user** decides how restarts are handled, once per session.
 
-**Covered:** any stop, restart, or kill of a running Tomcat or Liferay container — `shutdown.sh`/`startup.sh`, `blade server stop`, `docker compose down`/`restart`. It also covers anything that requires one, such as clearing `bundles/osgi/state`. **Not covered:** starting a server that is not running, when the user asked for it or a setup skill calls for it.
+**Covered:** any stop, restart, or kill of a running Tomcat or Liferay container — `shutdown.sh`/`startup.sh`, `blade server stop`, `docker compose stop`/`down`/`restart`, `docker stop`. It also covers anything that requires one, such as clearing `bundles/osgi/state`. **Not covered:** starting a server that is not running, when the user asked for it or a setup skill calls for it.
 
 **The first time a restart is needed in a session**, stop and ask which behavior the user wants for the rest of the session:
 

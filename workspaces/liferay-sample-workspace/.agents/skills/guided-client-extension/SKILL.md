@@ -30,8 +30,8 @@ Beginner friendly mentor walkthrough for creating, deploying, and verifying a fi
 - **Mechanism**: explain that Blade uses the Gradle Wrapper (`blade gw`) to package the code into a `.zip` file.
 - **Prerequisites**: find the running Liferay and its port as `liferay-rules.md` → "Running Liferay" describes, which also tells you whether this workspace uses Tomcat or Docker.
 - **Execution**:
-  - **Tomcat**: run `blade gw deploy`. This compiles the assets and copies the zip to `bundles/osgi/client-extensions`.
-  - **Docker**: run `./gradlew deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"`. This deploys directly into the running container with no restart needed.
+  - **Tomcat**: run `blade gw deploy` in the client extension's directory, the one that holds its `client-extension.yaml`. This compiles the assets and copies the zip to `bundles/osgi/client-extensions`.
+  - **Docker**: run `blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"` in the same directory. This deploys directly into the running container with no restart needed.
 
 ## Runtime Verification
 

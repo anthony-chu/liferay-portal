@@ -162,6 +162,8 @@ cd client-extensions/<fragment-collection-name>
 blade gw deploy
 ```
 
+On Docker, run `blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"` instead (`skills/deploy-and-verify/SKILL.md` → "Identify the Target").
+
 ### Verify
 
 Open the Content Page editor at the target site. The fragment collection should appear in the left panel under Fragments. Drag the fragment onto the page and confirm editable regions are highlighted.

@@ -63,7 +63,7 @@ Proceed only after the user confirms or corrects the scope list.
 | Change | Cost after the first provision |
 | --- | --- |
 | Object definition, field, relationship, entry data | **Live** — `object-admin` API, no reprovision |
-| Theme CSS content (CET already bound to the master) | **Live** — `blade gw deploy` |
+| Theme CSS content (CET already bound to the master) | **Live** — `blade gw deploy` in the CET's directory, with the container ID on Docker |
 | Binding a `themeCSS` CET or style book onto the master | **Reprovision** |
 | Fragment HTML / CSS / JS, or a new fragment | **Reprovision** |
 | New page, or recomposing an existing one | **Reprovision** |

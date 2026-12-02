@@ -25,7 +25,7 @@ Run the deploy command and verify via logs and HTTP. Continue with the Workflow 
 
 ### Path B: Text Only Agent
 
-Provide the user with the exact command (Tomcat: `blade gw deploy`; Docker: `./gradlew deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"`). Ask them to paste back any lines containing `STARTED` or `Error`. For UI verification, instruct them to check the "Client Extensions" or "App Manager" Control Panel.
+Provide the user with the exact command, run in the directory that holds the client extension's `client-extension.yaml` (Tomcat: `cd client-extensions/<name> && blade gw deploy`; Docker: `cd client-extensions/<name> && blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"`). Ask them to paste back any lines containing `STARTED` or `Error`. For UI verification, instruct them to check the "Client Extensions" or "App Manager" Control Panel.
 
 ## Workflow
 
@@ -35,27 +35,29 @@ Target type drives the command:
 
 | Target type | Detection | Tomcat command | Docker command |
 | --- | --- | --- | --- |
-| Client extension | `client-extension.yaml` under `client-extensions/<name>` | `cd client-extensions/<name> && blade gw deploy` | `./gradlew deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"` |
+| Client extension | `client-extension.yaml` under `client-extensions/<name>` | `cd client-extensions/<name> && blade gw deploy` | `cd client-extensions/<name> && blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"` |
 | OSGi module | `bnd.bnd` and `build.gradle` under `modules/<name>` | `cd modules/<name> && blade gw deploy` | Same as client extension (run from module dir) |
 | Theme | `liferay-theme.json` under `themes/<name>` | `cd themes/<name> && blade gw deploy` | Same as client extension (run from theme dir) |
 | Fragment collection (file based) | `fragments/group/<collection>` under a site initializer | Deploys via the parent `siteInitializer` client extension | Same |
 
-When the target lives across multiple modules (siteInitializer with batch + layouts + fragments), deploy from the client extension root.
+Run a client extension's deploy in the directory that holds its `client-extension.yaml`, for Tomcat and Docker alike. From the workspace root, the same task deploys every client extension in the workspace. When the target lives across multiple modules (siteInitializer with batch + layouts + fragments), deploy from the client extension root.
 
-**Docker note**: do NOT use `docker cp` or `docker exec` for deployment. The Gradle deploy targets the running container directly via `-Ddeploy.docker.container.id`. The container must be running and healthy first.
+**Docker note**: do NOT use `docker cp` or `docker exec` for deployment. `blade gw deploy` targets the running container directly via `-Ddeploy.docker.container.id`. The container must be running and healthy first.
 
-**Initial Docker startup** (first run only): before the first `docker compose up`, build artifacts so they are present when the container initializes:
+**Do not run `dockerDeploy` on its own.** `blade gw deploy` already runs it: it only stages the zip into `build/docker/client-extensions` on the host, which reaches Liferay only through the next image build (`buildDockerImage`). The step that copies the zip into the running container is `dockerCopy`, which `deploy` adds only when `-Ddeploy.docker.container.id` is set. Verified on 2026.Q3.8: `dockerDeploy` alone left the container's `osgi/client-extensions` unchanged.
+
+**Initial Docker startup**: start the containers first and wait until `/c/portal/status` answers, then deploy each client extension with the command above, in its own directory:
 
 ```
-./gradlew deploy
-docker compose up
+docker compose up --detach
+cd client-extensions/<name> && blade gw deploy "-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)"
 ```
 
-The workspace Gradle plugin outputs client extensions to a docker build directory, which docker-compose mounts into the container at `/opt/liferay/osgi/client-extensions`. After the container is up, switch to iterative deploys above.
+A deploy run before the container exists only stages the zip in `build/docker/client-extensions`; the workspace's compose file does not mount that directory, so the zip reaches Liferay only through an image build.
 
 ### Run the Deploy
 
-Always invoke through Blade for Tomcat (`blade gw deploy`) or Gradle for Docker. Capture the build output. A failure here is a build problem; surface the message and stop.
+Always invoke through Blade (`blade gw deploy`, with `-Ddeploy.docker.container.id` for Docker), never `./gradlew`, and run it in the directory that holds the client extension's `client-extension.yaml`. Capture the build output. A failure here is a build problem; surface the message and stop.
 
 **Parallel execution**: run the deploy command as a nonblocking background process so log watching can happen concurrently. Use whatever background execution mechanism your tool provides.
 
@@ -118,6 +120,8 @@ When STARTED never appears:
 ## Site Initializer Changes
 
 The facts behind these steps, what another run does and how to read its log, are in `rules/site-initializer-runs.md`. The tree's format is in `rules/site-initializer-format.md`.
+
+On Docker, every `blade gw deploy` and `blade gw clean deploy` in this section also takes `-Ddeploy.docker.container.id=$(docker compose ps --quiet liferay)`, run in the client extension's directory (see "Identify the Target"). The `bundles/` paths in the commands below are Tomcat's; on Docker, read the log with `docker compose logs liferay`.
 
 The site initializer CET tree is the **single source of truth** for the site. Build the site by triggering the initializer, then iterate by editing the source tree and applying each change by the cheapest reliable path. Always edit the source files first; never hand edit the live site as the authoritative copy.
 
@@ -265,13 +269,17 @@ When deploying multiple client extensions in the same cycle, deploy in this orde
 
 **Tomcat only**: `blade server run` (foreground, real time logs) or `blade server start` (background). Prefer `blade server run` when debugging — `blade server start` can silently exit without console output. These commands do **not** work for Docker.
 
-**Docker**: `docker compose up` (foreground) or `docker compose up --detach` (background). Use `docker compose down` to stop.
+**Docker**: `docker compose up` (foreground) or `docker compose up --detach` (background), or the workspace's `scripts/bootstrap/start.sh`. To stop Liferay, stop only its service: `docker compose stop liferay`. A Liferay container started with `docker run` rather than Compose stops with `docker stop <container>`.
+
+**Never use `docker compose down` to stop or restart Liferay.** It removes the containers, and a database service without a named volume comes back empty on the next `up`: the workspace's `database` service keeps Postgres in an anonymous volume, which Compose does not reattach. Liferay then starts on an empty database while the named `liferay_data` volume still holds the old document library and search index. Verified with Docker Compose: the data survived `stop` and `up`, and was gone after `down` and `up`.
 
 ## Environment Specifics
 
 - **Tomcat**: if `configs/local/portal-ext.properties` changed, copy it to `bundles/portal-ext.properties` and restart the server, following `liferay-rules.md` → "Server Restarts". Do NOT use `blade gw initBundle` — it deletes the entire bundle directory.
-- **Docker (prebuilt image)**: configure via `liferay.env` environment variables. Changes require a container restart (`docker compose down && docker compose up`), under the same restart policy.
-- **Docker (custom image)**: if `docker-compose.yaml` uses `build:` instead of `image:`, configuration files in `configs/docker` are baked into the image by the workspace Gradle plugin. Rebuild the image to apply changes.
+- **Docker, an image the workspace builds** (`image: liferay:local`, which `scripts/bootstrap/build.sh` tags, or `build:`): the image bakes in `configs/`, and at startup the container copies `configs/<env>` into Liferay home, where `<env>` is the `LIFERAY_WORKSPACE_ENVIRONMENT` the compose file sets (`local` in this workspace). To change a portal property, edit `configs/<env>/portal-ext.properties`, rebuild the image with `scripts/bootstrap/build.sh`, then replace the container, following `liferay-rules.md` → "Server Restarts":
+  - **Started with Compose**: `docker compose stop liferay`, then `docker compose up --detach liferay`. Compose recreates only `liferay`, from the rebuilt image, and leaves `database` and its data running.
+  - **Started with `docker run`**: `docker stop <container>`, then remove it and run it again from the rebuilt image. `docker start` alone reuses the old image.
+- **Docker, a prebuilt `liferay/dxp` image**: configure via `liferay.env` environment variables, which apply only when the compose file declares `liferay.env` as an `env_file`. Then `docker compose stop liferay`, then `docker compose up --detach liferay`, under the same restart policy.
 
 ## portal-ext.properties Sync (Tomcat)
 
